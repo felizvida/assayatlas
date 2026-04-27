@@ -15,6 +15,7 @@ This repository ships a runnable product shell with:
 - inline editors on project, dataset, figure, and manuscript pages backed by the persisted runtime API,
 - a workspace export queue manager that can create and update delivery jobs in place,
 - a project-creation workflow in `/workspace` that opens a new persisted study shell immediately,
+- an optional OpenAI-powered Figure Review Copilot for publication polish and manuscript-readiness checks,
 - generated analysis artifacts and polished chart assets,
 - a hand-held training tutorial with step-by-step instructions,
 - and a Flask web app with a landing page, workspace, docs center, tutorial, and manuscript export flow.
@@ -51,10 +52,12 @@ Primary routes:
 Runtime API routes:
 
 - `GET /api/workspace`
+- `POST /api/workspace/reseed`
 - `POST /api/projects`
 - `GET|PATCH /api/projects/<slug>`
 - `GET|PATCH /api/datasets/<slug>`
 - `GET|PATCH /api/figures/<slug>`
+- `POST /api/figures/<slug>/ai-review`
 - `GET|PATCH /api/manuscripts/<slug>`
 - `GET|POST /api/export-jobs`
 - `PATCH /api/export-jobs/<job_key>`
@@ -72,6 +75,8 @@ Runtime API routes:
 - Architecture: `docs/ARCHITECTURE.md`
 - Deployment: `docs/DEPLOYMENT.md`
 - Modernization plan: `docs/MODERNIZATION_PLAN.md`
+- Strategic roadmap: `docs/STRATEGIC_ROADMAP.md`
+- Relational migration plan: `docs/RELATIONAL_MIGRATION_PLAN.md`
 - Contributing: `CONTRIBUTING.md`
 - Security policy: `SECURITY.md`
 
@@ -95,6 +100,17 @@ docker build -t assayatlas .
 docker run --rm -p 5000:5000 assayatlas
 ```
 
+## Optional AI review
+
+Set `OPENAI_API_KEY` to enable the Figure Review Copilot on figure draft pages. The endpoint uses structured AI output as a suggestion layer only; it does not recalculate statistics or overwrite user-edited figure text.
+
+```bash
+export OPENAI_API_KEY="..."
+export ASSAYATLAS_OPENAI_MODEL="gpt-5.5"
+```
+
+When a review completes, AssayAtlas records an audit event with the model, prompt version, readiness score, verdict, and structured review payload. Drafting suggestions can be staged into the figure editor, but they are not persisted until the user saves the figure draft.
+
 ## Why this shape
 
 GraphPad Prism users love polished figures, approachable analysis flows, and quick movement from input table to submission-ready panel. This product shell focuses on those strengths first, but now separates onboarding recipes from the real workspace so projects, figure drafts, datasets, and manuscript packets feel like first-class SaaS objects.
@@ -104,10 +120,12 @@ GraphPad Prism users love polished figures, approachable analysis flows, and qui
 - All tutorial outputs are generated from real public datasets or open example datasets shipped with Python packages.
 - The web app reads a generated manifest from `data/generated/use_cases.json`; rebuild it whenever you change the use-case generator.
 - The workspace runtime persists to `data/assayatlas.db` and seeds from the generated manifest the first time it needs workspace records.
+- Partial non-empty workspace databases now enter an explicit repair-required state instead of being silently reseeded; deliberate reseed calls require a confirmation token.
 - The persisted runtime now exposes a small JSON API for workspace reads, project updates, figure/manuscript edits, export jobs, and workspace event history.
 - The workspace now uses that export-job API directly so users can queue and advance export work without leaving `/workspace`.
 - The workspace can now create new persisted project shells directly, so product growth is no longer limited to the seeded manifest inventory.
 - Runtime entities now pass through typed record models before they are stored or rehydrated, which keeps repository changes more isolated from route and template code.
 - Runtime write payloads now flow through `app/runtime_validation.py`, so route-layer allowlists and persistence-layer normalization stay in sync.
+- Relational schema drafts live in `app/relational_schema.py` to guide the migration away from opaque JSON payload tables.
 - Standard browser requests to `/favicon.ico` are now served directly to avoid stray 404s during demos and review sessions.
 - The README screenshot is produced after the app is running and the tutorial pages are captured locally.

@@ -4,8 +4,9 @@ from pathlib import Path
 
 from flask import Flask, abort, render_template, request, send_file, url_for
 
+from app.ai import AiConfigurationError, AiProviderError, FigureReviewService
 from app.content import ContentService, DownloadPolicy
-from app.runtime import WorkspaceService
+from app.runtime import WorkspaceRepairRequired, WorkspaceService
 from app.runtime_validation import (
     DATASET_UPDATE_FIELDS,
     EXPORT_JOB_CREATE_FIELDS,
@@ -22,10 +23,12 @@ def create_app(
     content_service: ContentService | None = None,
     download_policy: DownloadPolicy | None = None,
     workspace_service: WorkspaceService | None = None,
+    ai_figure_review_service: FigureReviewService | None = None,
 ) -> Flask:
     app = Flask(__name__, template_folder="templates", static_folder="static")
     service = content_service or ContentService(workspace_service=workspace_service)
     downloads = download_policy or DownloadPolicy()
+    figure_reviews = ai_figure_review_service or FigureReviewService()
 
     @app.context_processor
     def inject_globals() -> dict:
@@ -35,6 +38,17 @@ def create_app(
             "brand_mark": site.brand_mark,
             "doc_pages": site.doc_pages,
         }
+
+    @app.errorhandler(WorkspaceRepairRequired)
+    def workspace_repair_required(error: WorkspaceRepairRequired):
+        payload = {
+            "error": str(error),
+            "workspace_integrity": error.report.to_payload(),
+            "repair_endpoint": url_for("api_workspace_reseed"),
+        }
+        if request.path.startswith("/api/") or request.path == "/healthz":
+            return payload, 409
+        return render_template("workspace_repair.html", repair=payload), 503
 
     @app.get("/")
     def index():
@@ -133,18 +147,30 @@ def create_app(
     @app.get("/healthz")
     def healthz():
         manifest_exists = service.repository.manifest_path.exists()
+        integrity = service.workspace_service.workspace_integrity_report().to_payload()
         workspace_db_exists = service.workspace_service.repository.db_path.exists()
         return {
-            "ok": True,
+            "ok": not integrity["repair_required"],
             "manifest": manifest_exists,
             "workspace_db": workspace_db_exists,
             "workspace_schema_version": service.workspace_service.schema_version(),
+            "workspace_integrity": integrity,
         }
 
     @app.get("/api/workspace")
     def api_workspace():
         page = service.workspace_page()
         return page.workspace
+
+    @app.post("/api/workspace/reseed")
+    def api_workspace_reseed():
+        payload = request.get_json(silent=True) or {}
+        confirmation = payload.get("confirm") or request.args.get("confirm")
+        if confirmation != "reseed":
+            return {"error": "Workspace reseed requires confirm=reseed."}, 400
+        return {
+            "workspace_integrity": service.reseed_runtime_from_manifest(source="api-reseed"),
+        }
 
     @app.get("/api/projects/<slug>")
     def api_project_detail(slug: str):
@@ -169,6 +195,20 @@ def create_app(
         if not page:
             abort(404)
         return {"figure": page.figure, "project": page.project, "manuscript": page.manuscript}
+
+    @app.post("/api/figures/<slug>/ai-review")
+    def api_figure_ai_review(slug: str):
+        page = service.figure_page(slug)
+        if not page:
+            abort(404)
+        try:
+            review = figure_reviews.review_figure(page.figure, page.project, page.manuscript)
+        except AiConfigurationError as exc:
+            return {"error": str(exc), "configured": False}, 503
+        except AiProviderError as exc:
+            return {"error": str(exc), "configured": True}, 502
+        event = service.workspace_service.record_ai_review(slug, review)
+        return {"review": review, "event": event}
 
     @app.get("/api/datasets/<slug>")
     def api_dataset_detail(slug: str):

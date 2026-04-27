@@ -66,17 +66,58 @@
         <h2>Publication Export</h2>
         <span class="muted">Drafting and submission pack</span>
       </div>
-      <div class="export-grid">
-        <a class="btn btn-secondary" href="{{ url_for('download', relative_path=figure.publication_assets.svg) }}">SVG</a>
-        <a class="btn btn-secondary" href="{{ url_for('download', relative_path=figure.publication_assets.pdf) }}">PDF</a>
-        <a class="btn btn-secondary" href="{{ url_for('download', relative_path=figure.publication_assets.png) }}">PNG</a>
-        <a class="btn btn-secondary" href="{{ url_for('download', relative_path=figure.publication_assets.tiff) }}">TIFF</a>
+      <div class="export-format-grid">
+        <a class="export-format-card" href="{{ url_for('download', relative_path=figure.publication_assets.svg) }}">
+          <span>SVG</span>
+          <strong>Vector editing</strong>
+          <em>Best for Illustrator, Inkscape, and web review.</em>
+        </a>
+        <a class="export-format-card" href="{{ url_for('download', relative_path=figure.publication_assets.pdf) }}">
+          <span>PDF</span>
+          <strong>Manuscript draft</strong>
+          <em>Stable placement in Word, Pages, and LaTeX.</em>
+        </a>
+        <a class="export-format-card" href="{{ url_for('download', relative_path=figure.publication_assets.png) }}">
+          <span>PNG</span>
+          <strong>Lab review</strong>
+          <em>Fast previews for slides, email, and comments.</em>
+        </a>
+        <a class="export-format-card" href="{{ url_for('download', relative_path=figure.publication_assets.tiff) }}">
+          <span>TIFF</span>
+          <strong>Journal upload</strong>
+          <em>Submission-ready raster package.</em>
+        </a>
       </div>
       <div class="export-grid export-grid-wide">
         <a class="text-link" href="{{ url_for('download', relative_path=figure.publication_assets.caption) }}">Caption draft</a>
         <a class="text-link" href="{{ url_for('download', relative_path=figure.publication_assets.methods) }}">Methods blurb</a>
         <a class="text-link" href="{{ url_for('download', relative_path=figure.publication_assets.results) }}">Results blurb</a>
         <a class="text-link" href="{{ url_for('download', relative_path=figure.publication_assets.checklist) }}">Submission checklist</a>
+      </div>
+    </article>
+
+    <article class="detail-card ai-review-card" data-ai-review-card>
+      <div class="card-heading">
+        <div>
+          <p class="eyebrow">Generative AI</p>
+          <h2>Figure Review Copilot</h2>
+          <span class="muted">Publication polish, biological clarity, and manuscript-readiness review.</span>
+        </div>
+        <button
+          class="btn btn-primary"
+          type="button"
+          data-ai-review-trigger
+          data-endpoint="{{ url_for('api_figure_ai_review', slug=figure.slug) }}"
+        >
+          Review Figure
+        </button>
+      </div>
+      <p class="ai-review-intro">
+        Uses the figure metadata, result summary, export inventory, drafting text, and data preview. Suggestions are draft-only and never overwrite your figure.
+      </p>
+      <p class="editor-status" data-ai-review-status data-state="neutral">Ready to review this figure packet when OpenAI is configured.</p>
+      <div class="ai-review-output" data-ai-review-output>
+        <p class="ai-empty-state">Run the review to get a journal-readiness score, visual findings, copy suggestions, and export checklist.</p>
       </div>
     </article>
 
@@ -226,5 +267,6 @@
   </section>
 {% endblock %}
 {% block extra_scripts %}
+  <script src="{{ url_for('static', filename='figure_ai.js') }}"></script>
   <script src="{{ url_for('static', filename='editor.js') }}"></script>
 {% endblock %}

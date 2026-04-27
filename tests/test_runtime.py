@@ -7,7 +7,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from app.runtime import PersistedWorkspaceRepository, WorkspaceService
+from app.runtime import PersistedWorkspaceRepository, WorkspaceRepairRequired, WorkspaceService
 
 
 def make_workspace_payload() -> dict:
@@ -210,7 +210,7 @@ class PersistedWorkspaceRepositoryTest(unittest.TestCase):
             ).fetchone()
         self.assertIsNotNone(row)
 
-    def test_partial_workspace_is_reseeded(self) -> None:
+    def test_partial_workspace_requires_repair_without_reseed(self) -> None:
         self.repository.initialize()
         with closing(sqlite3.connect(self.db_path)) as connection:
             connection.execute(
@@ -219,9 +219,30 @@ class PersistedWorkspaceRepositoryTest(unittest.TestCase):
             )
             connection.commit()
 
-        self.repository.ensure_seeded(self.workspace)
+        with self.assertRaises(WorkspaceRepairRequired):
+            self.repository.ensure_seeded(self.workspace)
 
+        report = self.repository.workspace_integrity_report()
+        self.assertEqual(report.status, "repair_required")
+        self.assertEqual(report.table_counts["projects"], 1)
+        self.assertEqual(report.table_counts["datasets"], 0)
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            row = connection.execute("SELECT slug FROM projects").fetchone()
+        self.assertEqual(row[0], "orphan")
+
+    def test_explicit_reseed_repairs_partial_workspace(self) -> None:
+        self.repository.initialize()
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute(
+                "INSERT INTO projects(slug, sort_order, payload_json) VALUES (?, ?, ?)",
+                ("orphan", 0, json.dumps({"slug": "orphan", "name": "Orphan"})),
+            )
+            connection.commit()
+
+        report = self.repository.reseed_workspace(self.workspace, source="test-reseed")
         snapshot = self.repository.workspace_snapshot()
+
+        self.assertEqual(report.status, "complete")
         self.assertEqual(snapshot["projects"][0]["slug"], "demo-project")
         self.assertEqual(snapshot["datasets"][0]["slug"], "demo-dataset")
         self.assertEqual(snapshot["tutorial_library"]["count"], 20)
@@ -285,6 +306,44 @@ class PersistedWorkspaceRepositoryTest(unittest.TestCase):
                 {
                     "name": "Immune Signaling Atlas",
                     "tasks": ["Prepare legend", "   "],
+                }
+            )
+
+    def test_project_create_rejects_invalid_numeric_fields(self) -> None:
+        self.repository.ensure_seeded(self.workspace)
+
+        with self.assertRaisesRegex(ValueError, "Project completion must be at most 100"):
+            self.repository.create_project(
+                {
+                    "name": "Immune Signaling Atlas",
+                    "completion": 101,
+                }
+            )
+
+        with self.assertRaisesRegex(ValueError, "Project figure_count must be at least 0"):
+            self.repository.create_project(
+                {
+                    "name": "Immune Signaling Atlas",
+                    "figure_count": -1,
+                }
+            )
+
+    def test_project_create_rejects_malformed_nested_references(self) -> None:
+        self.repository.ensure_seeded(self.workspace)
+
+        with self.assertRaisesRegex(ValueError, "Project figure title must be a non-empty string"):
+            self.repository.create_project(
+                {
+                    "name": "Immune Signaling Atlas",
+                    "figures": [{"slug": "figure-a", "title": "   "}],
+                }
+            )
+
+        with self.assertRaisesRegex(ValueError, "Project dataset rows must be at least 0"):
+            self.repository.create_project(
+                {
+                    "name": "Immune Signaling Atlas",
+                    "datasets": [{"slug": "dataset-a", "name": "Dataset A", "rows": -2}],
                 }
             )
 
@@ -355,6 +414,25 @@ class PersistedWorkspaceRepositoryTest(unittest.TestCase):
         assert figure is not None
         self.assertEqual(figure["next_action"], "Lock panel labels")
         self.assertEqual(self.repository.list_workspace_events()[0]["event_type"], "figure.updated")
+
+    def test_ai_review_records_workspace_event_and_activity(self) -> None:
+        self.repository.ensure_seeded(self.workspace)
+
+        event = self.repository.record_ai_review(
+            "demo-figure",
+            {
+                "readiness_score": 88,
+                "publication_verdict": "minor_revision",
+                "model": "fake-model",
+                "prompt_version": "figure-review-v1",
+            },
+        )
+
+        snapshot = self.repository.workspace_snapshot()
+        self.assertEqual(event["event_type"], "figure.ai_reviewed")
+        self.assertEqual(snapshot["workspace_events"][0]["event_type"], "figure.ai_reviewed")
+        self.assertEqual(snapshot["workspace_events"][0]["payload"]["readiness_score"], 88)
+        self.assertEqual(snapshot["activity_feed"][-1]["kind"], "AI Review")
 
     def test_project_update_rejects_malformed_team(self) -> None:
         self.repository.ensure_seeded(self.workspace)

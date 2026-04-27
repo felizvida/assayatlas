@@ -49,6 +49,49 @@ class EntitySpec:
     fallback_key_fields: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class WorkspaceIntegrityReport:
+    status: str
+    missing_meta: tuple[str, ...]
+    missing_seeded_tables: tuple[str, ...]
+    table_counts: dict[str, int]
+    meta_count: int
+    seed_state: dict[str, Any] | None
+
+    @property
+    def has_any_data(self) -> bool:
+        return self.meta_count > 0 or any(count > 0 for count in self.table_counts.values())
+
+    @property
+    def repair_required(self) -> bool:
+        return self.status == "repair_required"
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "repair_required": self.repair_required,
+            "has_any_data": self.has_any_data,
+            "missing_meta": list(self.missing_meta),
+            "missing_seeded_tables": list(self.missing_seeded_tables),
+            "table_counts": self.table_counts,
+            "meta_count": self.meta_count,
+            "seed_state": self.seed_state,
+        }
+
+    def to_seed_details(self) -> dict[str, Any]:
+        payload = self.to_payload()
+        payload.pop("seed_state", None)
+        return payload
+
+
+class WorkspaceRepairRequired(RuntimeError):
+    def __init__(self, report: WorkspaceIntegrityReport) -> None:
+        super().__init__(
+            "Workspace database is partially initialized and requires explicit repair before use."
+        )
+        self.report = report
+
+
 PROJECT_SPEC = EntitySpec("projects", "slug", "slug", ProjectRecord)
 DATASET_SPEC = EntitySpec("datasets", "slug", "slug", DatasetRecord)
 FIGURE_SPEC = EntitySpec("figure_drafts", "slug", "slug", FigureDraftRecord)
@@ -74,6 +117,15 @@ REQUIRED_SEEDED_TABLES = (
     FIGURE_SPEC.table,
     MANUSCRIPT_SPEC.table,
 )
+RUNTIME_TABLES = (
+    PROJECT_SPEC.table,
+    DATASET_SPEC.table,
+    FIGURE_SPEC.table,
+    MANUSCRIPT_SPEC.table,
+    EXPORT_JOB_SPEC.table,
+    ACTIVITY_FEED_SPEC.table,
+    "workspace_events",
+)
 SEED_STATE_META_KEY = "seed_state"
 
 
@@ -89,15 +141,36 @@ class PersistedWorkspaceRepository:
     def ensure_seeded(self, workspace: dict[str, Any]) -> None:
         self.initialize()
         with closing(self._connect()) as connection:
-            if self._workspace_seed_is_complete(connection):
-                if not self._load_meta(connection, SEED_STATE_META_KEY, None):
+            report = self._workspace_integrity_report(connection)
+            if report.status == "complete":
+                seed_status = (
+                    report.seed_state.get("status") if isinstance(report.seed_state, dict) else None
+                )
+                if seed_status != "complete":
                     self._store_seed_state(connection, status="complete", source="legacy-detected")
                     connection.commit()
                 return
-            if self._workspace_has_any_data(connection):
-                self._seed_workspace(connection, workspace, source="partial-recovery")
-                return
+            if report.status == "repair_required":
+                self._store_seed_state(
+                    connection,
+                    status="repair_required",
+                    source="integrity-check",
+                    details=report.to_seed_details(),
+                )
+                connection.commit()
+                raise WorkspaceRepairRequired(report)
             self._seed_workspace(connection, workspace)
+
+    def reseed_workspace(self, workspace: dict[str, Any], source: str = "manual-reseed") -> WorkspaceIntegrityReport:
+        self.initialize()
+        with closing(self._connect()) as connection:
+            self._seed_workspace(connection, workspace, source=source)
+            return self._workspace_integrity_report(connection)
+
+    def workspace_integrity_report(self) -> WorkspaceIntegrityReport:
+        self.initialize()
+        with closing(self._connect()) as connection:
+            return self._workspace_integrity_report(connection)
 
     def workspace_snapshot(self) -> dict[str, Any]:
         self.initialize()
@@ -429,6 +502,43 @@ class PersistedWorkspaceRepository:
             connection.commit()
             return record.to_payload()
 
+    def record_ai_review(self, figure_slug: str, review: dict[str, Any]) -> dict[str, Any]:
+        self.initialize()
+        with closing(self._connect()) as connection:
+            event_time = self._timestamp()
+            event_payload = {
+                "review": review,
+                "model": review.get("model", ""),
+                "prompt_version": review.get("prompt_version", ""),
+                "readiness_score": review.get("readiness_score"),
+                "publication_verdict": review.get("publication_verdict", ""),
+            }
+            self._append_workspace_event(
+                connection,
+                WorkspaceEventRecord(
+                    event_type="figure.ai_reviewed",
+                    subject_key=figure_slug,
+                    created_at=event_time,
+                    payload=event_payload,
+                ),
+            )
+            self._append_activity_item(
+                connection,
+                ActivityItemRecord(
+                    title="AI figure review completed",
+                    meta=event_time,
+                    path=f"/figures/{figure_slug}",
+                    kind="AI Review",
+                ),
+            )
+            connection.commit()
+            return {
+                "event_type": "figure.ai_reviewed",
+                "subject_key": figure_slug,
+                "created_at": event_time,
+                "payload": event_payload,
+            }
+
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.db_path)
         connection.row_factory = sqlite3.Row
@@ -521,15 +631,7 @@ class PersistedWorkspaceRepository:
 
     def _seed_workspace(self, connection: sqlite3.Connection, workspace: dict[str, Any], source: str = "manifest") -> None:
         connection.execute("DELETE FROM workspace_meta")
-        for table in (
-            PROJECT_SPEC.table,
-            DATASET_SPEC.table,
-            FIGURE_SPEC.table,
-            MANUSCRIPT_SPEC.table,
-            EXPORT_JOB_SPEC.table,
-            ACTIVITY_FEED_SPEC.table,
-            "workspace_events",
-        ):
+        for table in RUNTIME_TABLES:
             connection.execute(f"DELETE FROM {table}")
 
         self._store_meta(connection, "quick_actions", workspace.get("quick_actions", []))
@@ -590,41 +692,65 @@ class PersistedWorkspaceRepository:
         return json.loads(row["payload_json"])
 
     def _workspace_seed_is_complete(self, connection: sqlite3.Connection) -> bool:
-        for key in REQUIRED_WORKSPACE_META_KEYS:
-            if connection.execute(
-                "SELECT 1 FROM workspace_meta WHERE key = ?",
-                (key,),
-            ).fetchone() is None:
-                return False
-        for table in REQUIRED_SEEDED_TABLES:
-            row = connection.execute(
-                f"SELECT COUNT(*) AS row_count FROM {table}"
-            ).fetchone()
-            if row is None or int(row["row_count"]) == 0:
-                return False
-        return True
+        return self._workspace_integrity_report(connection).status == "complete"
 
     def _workspace_has_any_data(self, connection: sqlite3.Connection) -> bool:
-        for table in (
-            PROJECT_SPEC.table,
-            DATASET_SPEC.table,
-            FIGURE_SPEC.table,
-            MANUSCRIPT_SPEC.table,
-            EXPORT_JOB_SPEC.table,
-            ACTIVITY_FEED_SPEC.table,
-            "workspace_events",
-        ):
-            row = connection.execute(
-                f"SELECT COUNT(*) AS row_count FROM {table}"
-            ).fetchone()
-            if row is not None and int(row["row_count"]) > 0:
-                return True
-        row = connection.execute(
-            "SELECT COUNT(*) AS row_count FROM workspace_meta"
-        ).fetchone()
-        return row is not None and int(row["row_count"]) > 0
+        return self._workspace_integrity_report(connection).has_any_data
 
-    def _store_seed_state(self, connection: sqlite3.Connection, status: str, source: str) -> None:
+    def _workspace_integrity_report(self, connection: sqlite3.Connection) -> WorkspaceIntegrityReport:
+        missing_meta = tuple(
+            key
+            for key in REQUIRED_WORKSPACE_META_KEYS
+            if self._meta_key_missing(connection, key)
+        )
+        table_counts = {
+            table: int(
+                connection.execute(
+                    f"SELECT COUNT(*) AS row_count FROM {table}"
+                ).fetchone()["row_count"]
+            )
+            for table in RUNTIME_TABLES
+        }
+        missing_seeded_tables = tuple(
+            table for table in REQUIRED_SEEDED_TABLES if table_counts.get(table, 0) == 0
+        )
+        meta_count = int(
+            connection.execute("SELECT COUNT(*) AS row_count FROM workspace_meta").fetchone()[
+                "row_count"
+            ]
+        )
+        seed_state = self._load_meta(connection, SEED_STATE_META_KEY, None)
+        if not missing_meta and not missing_seeded_tables:
+            status = "complete"
+        elif meta_count == 0 and not any(table_counts.values()):
+            status = "empty"
+        else:
+            status = "repair_required"
+        return WorkspaceIntegrityReport(
+            status=status,
+            missing_meta=missing_meta,
+            missing_seeded_tables=missing_seeded_tables,
+            table_counts=table_counts,
+            meta_count=meta_count,
+            seed_state=seed_state,
+        )
+
+    def _meta_key_missing(self, connection: sqlite3.Connection, key: str) -> bool:
+        return (
+            connection.execute(
+                "SELECT 1 FROM workspace_meta WHERE key = ?",
+                (key,),
+            ).fetchone()
+            is None
+        )
+
+    def _store_seed_state(
+        self,
+        connection: sqlite3.Connection,
+        status: str,
+        source: str,
+        details: dict[str, Any] | None = None,
+    ) -> None:
         self._store_meta(
             connection,
             SEED_STATE_META_KEY,
@@ -632,6 +758,7 @@ class PersistedWorkspaceRepository:
                 "status": status,
                 "source": source,
                 "seeded_at": self._timestamp(),
+                "details": details or {},
             },
         )
 
@@ -743,6 +870,16 @@ class WorkspaceService:
     def ensure_seeded(self, workspace: dict[str, Any]) -> None:
         self.repository.ensure_seeded(workspace)
 
+    def reseed_workspace(
+        self,
+        workspace: dict[str, Any],
+        source: str = "manual-reseed",
+    ) -> WorkspaceIntegrityReport:
+        return self.repository.reseed_workspace(workspace, source=source)
+
+    def workspace_integrity_report(self) -> WorkspaceIntegrityReport:
+        return self.repository.workspace_integrity_report()
+
     def workspace_snapshot(self) -> dict[str, Any]:
         return self.repository.workspace_snapshot()
 
@@ -787,3 +924,6 @@ class WorkspaceService:
 
     def update_export_job(self, job_key: str, changes: dict[str, Any]) -> dict[str, Any] | None:
         return self.repository.update_export_job(job_key, changes)
+
+    def record_ai_review(self, figure_slug: str, review: dict[str, Any]) -> dict[str, Any]:
+        return self.repository.record_ai_review(figure_slug, review)

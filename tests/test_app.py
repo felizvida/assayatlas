@@ -116,6 +116,7 @@ class AppRoutesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Mechanism-of-Action Manuscript Board", response.data)
         self.assertIn(b"Open Tutorial Recipe", response.data)
+        self.assertIn(b"Figure Review Copilot", response.data)
         self.assertIn(b"Workspace Editor", response.data)
 
     def test_healthz(self) -> None:
@@ -124,6 +125,8 @@ class AppRoutesTest(unittest.TestCase):
         compact = response.data.replace(b" ", b"")
         self.assertIn(b'"ok":true', compact)
         self.assertIn(b'"workspace_schema_version":2', compact)
+        self.assertIn(b'"workspace_integrity"', compact)
+        self.assertIn(b'"repair_required":false', compact)
 
 
 if __name__ == "__main__":

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from app import create_app
+from app.ai import AiConfigurationError
 from app.content import ContentService, FileBackedContentRepository
 from app.runtime import PersistedWorkspaceRepository, WorkspaceService
 
@@ -171,17 +174,75 @@ def make_api_manifest() -> dict:
     }
 
 
+class FakeFigureReviewService:
+    def __init__(self) -> None:
+        self.last_context: dict | None = None
+
+    def review_figure(self, figure: dict, project: dict, manuscript: dict | None) -> dict:
+        self.last_context = {
+            "figure": figure,
+            "project": project,
+            "manuscript": manuscript,
+        }
+        return {
+            "summary": "Strong draft with minor label and legend refinements before journal upload.",
+            "readiness_score": 82,
+            "publication_verdict": "minor_revision",
+            "strengths": ["Clear assay contrast", "Submission assets are queued"],
+            "findings": [
+                {
+                    "priority": "minor",
+                    "category": "visual",
+                    "title": "Clarify panel label hierarchy",
+                    "detail": "The main result is readable, but the hierarchy can be stronger.",
+                    "recommendation": "Emphasize the assay endpoint and keep export labels consistent.",
+                    "evidence": "Figure metadata and current title",
+                    "confidence": 0.81,
+                }
+            ],
+            "copy_suggestions": {
+                "legend": "Draft legend suggestion.",
+                "methods": "Draft methods suggestion.",
+                "results": "Draft results suggestion.",
+            },
+            "export_checklist": [
+                {"label": "SVG", "status": "ready", "note": "Vector asset is listed."},
+                {"label": "TIFF", "status": "review", "note": "Confirm journal DPI before submission."},
+            ],
+            "human_review_required": True,
+            "schema_version": 1,
+            "prompt_version": "figure-review-v1",
+            "model": "fake-model",
+            "reviewed_at": "2026-03-23T00:00:00+00:00",
+            "input_summary": {
+                "figure_slug": figure["slug"],
+                "project_slug": project["slug"],
+                "manuscript_slug": manuscript["slug"] if manuscript else None,
+            },
+        }
+
+
+class UnavailableFigureReviewService:
+    def review_figure(self, figure: dict, project: dict, manuscript: dict | None) -> dict:
+        raise AiConfigurationError("AI figure review is not configured. Set OPENAI_API_KEY to enable it.")
+
+
 class WorkspaceApiTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
         root = Path(self.temp_dir.name)
         manifest_path = root / "use_cases.json"
         manifest_path.write_text(json.dumps(make_api_manifest()), encoding="utf-8")
-        content_service = ContentService(
+        self.repository = PersistedWorkspaceRepository(root / "workspace.db")
+        self.content_service = ContentService(
             repository=FileBackedContentRepository(manifest_path=manifest_path),
-            workspace_service=WorkspaceService(repository=PersistedWorkspaceRepository(root / "workspace.db")),
+            workspace_service=WorkspaceService(repository=self.repository),
         )
-        self.client = create_app(content_service=content_service).test_client()
+        self.ai_review_service = FakeFigureReviewService()
+        self.client = create_app(
+            content_service=self.content_service,
+            ai_figure_review_service=self.ai_review_service,
+        ).test_client()
 
     def tearDown(self) -> None:
         close = getattr(self.client, "close", None)
@@ -196,6 +257,52 @@ class WorkspaceApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(payload["projects"][0]["slug"], "demo-project")
         self.assertEqual(payload["metrics"][0]["value"], "1")
+
+    def test_partial_workspace_requires_repair_and_explicit_reseed(self) -> None:
+        self.repository.initialize()
+        with closing(sqlite3.connect(self.repository.db_path)) as connection:
+            connection.execute(
+                "INSERT INTO projects(slug, sort_order, payload_json) VALUES (?, ?, ?)",
+                ("orphan", 0, json.dumps({"slug": "orphan", "name": "Orphan"})),
+            )
+            connection.commit()
+
+        response = self.client.get("/api/workspace")
+        payload = response.get_json()
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(payload["workspace_integrity"]["status"], "repair_required")
+
+        unconfirmed_reseed = self.client.post("/api/workspace/reseed")
+        self.assertEqual(unconfirmed_reseed.status_code, 400)
+        self.assertEqual(
+            unconfirmed_reseed.get_json()["error"],
+            "Workspace reseed requires confirm=reseed.",
+        )
+
+        reseed_response = self.client.post("/api/workspace/reseed", json={"confirm": "reseed"})
+        reseed_payload = reseed_response.get_json()
+
+        self.assertEqual(reseed_response.status_code, 200)
+        self.assertEqual(reseed_payload["workspace_integrity"]["status"], "complete")
+        workspace_response = self.client.get("/api/workspace")
+        self.assertEqual(workspace_response.status_code, 200)
+        self.assertEqual(workspace_response.get_json()["projects"][0]["slug"], "demo-project")
+
+    def test_partial_workspace_page_renders_repair_state(self) -> None:
+        self.repository.initialize()
+        with closing(sqlite3.connect(self.repository.db_path)) as connection:
+            connection.execute(
+                "INSERT INTO projects(slug, sort_order, payload_json) VALUES (?, ?, ?)",
+                ("orphan", 0, json.dumps({"slug": "orphan", "name": "Orphan"})),
+            )
+            connection.commit()
+
+        response = self.client.get("/workspace")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn(b"The workspace needs an explicit repair step.", response.data)
+        self.assertIn(b'{"confirm": "reseed"}', response.data)
 
     def test_project_patch_updates_persisted_runtime_project(self) -> None:
         response = self.client.patch(
@@ -260,6 +367,18 @@ class WorkspaceApiTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.get_json()["error"], "Project tasks item must be a non-empty string")
+
+    def test_project_post_rejects_invalid_numeric_fields(self) -> None:
+        response = self.client.post(
+            "/api/projects",
+            json={
+                "name": "Immune Signaling Atlas",
+                "completion": 101,
+            },
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()["error"], "Project completion must be at most 100")
 
     def test_export_job_api_creates_and_updates_job(self) -> None:
         create_response = self.client.post(
@@ -333,6 +452,39 @@ class WorkspaceApiTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.get_json()["error"], "Figure summary must be a non-empty string")
+
+    def test_figure_ai_review_returns_structured_review(self) -> None:
+        response = self.client.post("/api/figures/demo-figure/ai-review")
+        payload = response.get_json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload["review"]["publication_verdict"], "minor_revision")
+        self.assertEqual(payload["review"]["readiness_score"], 82)
+        self.assertEqual(payload["review"]["input_summary"]["figure_slug"], "demo-figure")
+        self.assertEqual(payload["event"]["event_type"], "figure.ai_reviewed")
+        self.assertEqual(payload["event"]["subject_key"], "demo-figure")
+        self.assertEqual(self.ai_review_service.last_context["figure"]["title"], "Demo Figure")
+        self.assertEqual(self.ai_review_service.last_context["project"]["target_journal"], "Nature Methods")
+
+        events = self.client.get("/api/workspace-events").get_json()["events"]
+        self.assertEqual(events[0]["event_type"], "figure.ai_reviewed")
+        self.assertEqual(events[0]["payload"]["readiness_score"], 82)
+
+    def test_figure_ai_review_reports_missing_configuration(self) -> None:
+        client = create_app(
+            content_service=self.content_service,
+            ai_figure_review_service=UnavailableFigureReviewService(),
+        ).test_client()
+        try:
+            response = client.post("/api/figures/demo-figure/ai-review")
+        finally:
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
+
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(response.get_json()["configured"])
+        self.assertIn("OPENAI_API_KEY", response.get_json()["error"])
 
     def test_dataset_patch_updates_persisted_runtime_dataset(self) -> None:
         response = self.client.patch(

@@ -25,6 +25,20 @@
           <li><a class="text-link" href="{{ task.path }}">{{ task.label }}</a></li>
         {% endfor %}
       </ul>
+      <div class="workspace-pulse-grid" aria-label="Workspace readiness">
+        <div>
+          <strong>{{ workspace.figure_drafts|length }}</strong>
+          <span>figure drafts</span>
+        </div>
+        <div>
+          <strong>{{ workspace.manuscripts|length }}</strong>
+          <span>packets</span>
+        </div>
+        <div>
+          <strong>{{ workspace.export_queue|length }}</strong>
+          <span>exports</span>
+        </div>
+      </div>
     </aside>
   </section>
 
@@ -35,6 +49,24 @@
         <span>{{ metric.label }}</span>
       </article>
     {% endfor %}
+  </section>
+
+  <section class="workspace-command-strip" aria-label="Workspace shortcuts">
+    <a href="#projects">
+      <span>Start</span>
+      <strong>Create or open a study workspace</strong>
+      <em>Projects link figures, datasets, journals, and owners.</em>
+    </a>
+    <a href="#figures">
+      <span>Polish</span>
+      <strong>Review publication figure drafts</strong>
+      <em>Open chart, methods, results, caption, and export assets together.</em>
+    </a>
+    <a href="#manuscripts">
+      <span>Submit</span>
+      <strong>Package manuscript-ready outputs</strong>
+      <em>Track bundle status before journal upload.</em>
+    </a>
   </section>
 
   <section class="section-block" id="projects">

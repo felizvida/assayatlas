@@ -47,6 +47,12 @@ DOC_PAGE_CONFIG: dict[str, DocDescriptor] = {
         description="Local run, Docker, and operational regeneration steps.",
         path=ROOT / "docs" / "DEPLOYMENT.md",
     ),
+    "relational-migration": DocDescriptor(
+        slug="relational-migration",
+        title="Relational Migration",
+        description="The planned move from JSON payload persistence to relational workspace records.",
+        path=ROOT / "docs" / "RELATIONAL_MIGRATION_PLAN.md",
+    ),
 }
 
 
@@ -299,6 +305,11 @@ class ContentService:
 
     def ensure_runtime_seeded(self) -> None:
         self._ensure_workspace_seeded()
+
+    def reseed_runtime_from_manifest(self, source: str = "manual-reseed") -> dict[str, Any]:
+        manifest = self.repository.manifest()
+        report = self.workspace_service.reseed_workspace(manifest.workspace, source=source)
+        return report.to_payload()
 
     def site_globals(self) -> SiteGlobals:
         manifest = self.repository.manifest()

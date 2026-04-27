@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+
+{% block title %}Workspace Repair Required - {{ product_name }}{% endblock %}
+
+{% block content %}
+  <section class="hero-panel repair-panel">
+    <div>
+      <p class="eyebrow">Workspace integrity</p>
+      <h1>The workspace needs an explicit repair step.</h1>
+      <p class="hero-copy">
+        AssayAtlas detected a partially initialized database and stopped before
+        replacing any stored records. This protects live user work from silent
+        reseeding.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="{{ url_for('docs_page', slug='architecture') }}">Review Architecture</a>
+        <a class="btn btn-secondary" href="{{ url_for('healthz') }}">Open Health Report</a>
+      </div>
+    </div>
+    <div class="repair-card">
+      <strong>Status</strong>
+      <span>{{ repair.workspace_integrity.status }}</span>
+      <strong>Missing metadata</strong>
+      <span>{{ repair.workspace_integrity.missing_meta|join(", ") or "None" }}</span>
+      <strong>Missing seeded tables</strong>
+      <span>{{ repair.workspace_integrity.missing_seeded_tables|join(", ") or "None" }}</span>
+      <strong>Repair endpoint</strong>
+      <code>POST {{ repair.repair_endpoint }} {"confirm": "reseed"}</code>
+    </div>
+  </section>
+{% endblock %}

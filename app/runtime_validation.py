@@ -100,6 +100,32 @@ PROJECT_CREATE_OPTIONAL_STRING_FIELDS = {
     "target_journal": "Project target_journal",
     "owner": "Project owner",
     "export_preset": "Project export_preset",
+    "manuscript_slug": "Project manuscript_slug",
+    "primary_figure_slug": "Project primary_figure_slug",
+}
+PROJECT_INTEGER_FIELDS = {
+    "completion": ("Project completion", 0, 100),
+    "figure_count": ("Project figure_count", 0, None),
+    "dataset_count": ("Project dataset_count", 0, None),
+}
+PROJECT_CREATE_FIGURE_STRING_FIELDS = {
+    "slug": "Project figure slug",
+    "title": "Project figure title",
+    "chart_path": "Project figure chart_path",
+    "status": "Project figure status",
+    "tone": "Project figure tone",
+    "version": "Project figure version",
+    "next_action": "Project figure next_action",
+    "owner": "Project figure owner",
+}
+PROJECT_CREATE_DATASET_STRING_FIELDS = {
+    "slug": "Project dataset slug",
+    "name": "Project dataset name",
+    "kind": "Project dataset kind",
+}
+PROJECT_CREATE_DATASET_INTEGER_FIELDS = {
+    "rows": ("Project dataset rows", 0, None),
+    "columns": ("Project dataset columns", 0, None),
 }
 DATASET_UPDATE_STRING_FIELDS = {
     "name": "Dataset name",
@@ -160,6 +186,16 @@ def normalize_optional_string(value: Any, field_label: str) -> str | None:
         raise ValueError(f"{field_label} must be a string")
     stripped = value.strip()
     return stripped or None
+
+
+def normalize_integer(value: Any, field_label: str, minimum: int | None = None, maximum: int | None = None) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{field_label} must be an integer")
+    if minimum is not None and value < minimum:
+        raise ValueError(f"{field_label} must be at least {minimum}")
+    if maximum is not None and value > maximum:
+        raise ValueError(f"{field_label} must be at most {maximum}")
+    return value
 
 
 def normalize_required_string_fields(
@@ -226,6 +262,61 @@ def normalize_team_list(value: Any, field_label: str) -> list[dict[str, Any]]:
     return normalized_items
 
 
+def normalize_project_numeric_fields(payload: dict[str, Any]) -> dict[str, Any]:
+    normalized_payload = dict(payload)
+    for field, (field_label, minimum, maximum) in PROJECT_INTEGER_FIELDS.items():
+        if field in normalized_payload:
+            normalized_payload[field] = normalize_integer(
+                normalized_payload[field],
+                field_label=field_label,
+                minimum=minimum,
+                maximum=maximum,
+            )
+    return normalized_payload
+
+
+def normalize_project_reference_items(
+    value: Any,
+    field_label: str,
+    required_string_fields: tuple[str, ...],
+    string_fields: dict[str, str],
+    integer_fields: dict[str, tuple[str, int | None, int | None]] | None = None,
+) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise ValueError(f"{field_label} must be a list of objects")
+    integer_fields = integer_fields or {}
+    normalized_items: list[dict[str, Any]] = []
+    allowed_fields = set(string_fields) | set(integer_fields)
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError(f"{field_label} must be a list of objects")
+        normalized_item: dict[str, Any] = {}
+        for field in required_string_fields:
+            normalized_item[field] = require_non_empty_string(
+                item.get(field),
+                field_label=string_fields[field],
+            )
+        for field, item_label in string_fields.items():
+            if field in required_string_fields or field not in item:
+                continue
+            normalized_value = normalize_optional_string(item[field], field_label=item_label)
+            if normalized_value is not None:
+                normalized_item[field] = normalized_value
+        for field, (item_label, minimum, maximum) in integer_fields.items():
+            if field in item:
+                normalized_item[field] = normalize_integer(
+                    item[field],
+                    field_label=item_label,
+                    minimum=minimum,
+                    maximum=maximum,
+                )
+        unexpected = sorted(set(item) - allowed_fields)
+        if unexpected:
+            raise ValueError(f"{field_label} contains unsupported fields: {', '.join(unexpected)}")
+        normalized_items.append(normalized_item)
+    return normalized_items
+
+
 def normalize_project_structured_fields(payload: dict[str, Any]) -> dict[str, Any]:
     normalized_payload = dict(payload)
     if "tasks" in normalized_payload:
@@ -242,6 +333,21 @@ def normalize_project_structured_fields(payload: dict[str, Any]) -> dict[str, An
         normalized_payload["team"] = normalize_team_list(
             normalized_payload["team"],
             field_label="Project team",
+        )
+    if "figures" in normalized_payload:
+        normalized_payload["figures"] = normalize_project_reference_items(
+            normalized_payload["figures"],
+            field_label="Project figures",
+            required_string_fields=("slug", "title"),
+            string_fields=PROJECT_CREATE_FIGURE_STRING_FIELDS,
+        )
+    if "datasets" in normalized_payload:
+        normalized_payload["datasets"] = normalize_project_reference_items(
+            normalized_payload["datasets"],
+            field_label="Project datasets",
+            required_string_fields=("slug", "name"),
+            string_fields=PROJECT_CREATE_DATASET_STRING_FIELDS,
+            integer_fields=PROJECT_CREATE_DATASET_INTEGER_FIELDS,
         )
     return normalized_payload
 
@@ -284,7 +390,7 @@ def normalize_project_create_payload(payload: dict[str, Any]) -> dict[str, Any]:
                 normalized_payload.pop(field)
             else:
                 normalized_payload[field] = normalized_value
-    return normalize_project_structured_fields(normalized_payload)
+    return normalize_project_structured_fields(normalize_project_numeric_fields(normalized_payload))
 
 
 def normalize_project_update_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -292,7 +398,7 @@ def normalize_project_update_payload(payload: dict[str, Any]) -> dict[str, Any]:
         filter_allowed_fields(payload, PROJECT_UPDATE_FIELDS),
         PROJECT_UPDATE_STRING_FIELDS,
     )
-    return normalize_project_structured_fields(normalized_payload)
+    return normalize_project_structured_fields(normalize_project_numeric_fields(normalized_payload))
 
 
 def normalize_dataset_update_payload(payload: dict[str, Any]) -> dict[str, Any]:

@@ -9,6 +9,11 @@
         {{ product_name }} combines guided statistics, figure-first analysis pages, and one-click manuscript bundles so researchers can move
         from source data to draft-ready figures without bouncing between separate tools.
       </p>
+      <div class="hero-badge-row" aria-label="Product highlights">
+        <span>Vector-first figures</span>
+        <span>Journal export presets</span>
+        <span>Manuscript text included</span>
+      </div>
       <div class="hero-actions">
         <a class="btn btn-primary" href="{{ url_for('workspace') }}">Open Workspace</a>
         <a class="btn btn-secondary" href="{{ url_for('tutorial') }}">Start Tutorial</a>
@@ -24,9 +29,20 @@
       </div>
     </div>
     <aside class="hero-visual">
-      <div class="visual-card visual-card-large">
-        <div class="visual-kicker">Figure board preview</div>
+      <div class="visual-card visual-card-large figure-browser-card">
+        <div class="figure-browser-top" aria-hidden="true">
+          <span></span>
+          <span></span>
+          <span></span>
+          <em>AssayAtlas figure board</em>
+        </div>
+        <div class="visual-kicker">Publication board preview</div>
         <img src="{{ url_for('static', filename='generated/charts/20-publication-figure-board.png') }}" alt="Publication board preview">
+        <div class="figure-browser-caption">
+          <span>Panel-ready</span>
+          <span>300+ DPI raster</span>
+          <span>Clean SVG/PDF</span>
+        </div>
       </div>
       <div class="visual-card visual-card-small">
         <div class="visual-kicker">Export bundle</div>
@@ -38,6 +54,24 @@
         </ul>
       </div>
     </aside>
+  </section>
+
+  <section class="workflow-ribbon" aria-label="Publication workflow overview">
+    <article>
+      <span>01</span>
+      <strong>Import assay data</strong>
+      <p>Start from the experiment shape rather than a statistics menu.</p>
+    </article>
+    <article>
+      <span>02</span>
+      <strong>Generate a polished figure</strong>
+      <p>Use publication-safe defaults for labels, spacing, color, and export size.</p>
+    </article>
+    <article>
+      <span>03</span>
+      <strong>Ship the manuscript packet</strong>
+      <p>Download figures, source data, captions, methods, and checklist together.</p>
+    </article>
   </section>
 
   <section class="section-block">

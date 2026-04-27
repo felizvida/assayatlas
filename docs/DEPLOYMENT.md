@@ -11,6 +11,17 @@ python3 -m venv .venv
 
 The app listens on `127.0.0.1:5000`.
 
+## Optional OpenAI configuration
+
+The Figure Review Copilot is disabled until an OpenAI API key is present. Configure it in the deployment environment, never in source code:
+
+```bash
+export OPENAI_API_KEY="..."
+export ASSAYATLAS_OPENAI_MODEL="gpt-5.5"
+```
+
+If `OPENAI_API_KEY` is absent, figure pages still load normally and the AI review endpoint returns a clear configuration error instead of failing the app. Completed reviews are added to the workspace event log so operators can audit model, prompt version, readiness score, and verdict over time.
+
 ## Runtime state
 
 The app now maintains a persisted workspace database at `data/assayatlas.db`.
@@ -19,7 +30,8 @@ The app now maintains a persisted workspace database at `data/assayatlas.db`.
 - `data/assayatlas.db` is created automatically and seeded on first access to workspace records.
 - The runtime applies schema migrations automatically on startup.
 - The runtime persists figure and manuscript edits through the same SQLite application core used for projects and export jobs.
-- Delete the database only if you intentionally want to reseed the workspace from the generated manifest.
+- Partial non-empty databases enter an explicit repair-required state instead of being silently reseeded.
+- Use `POST /api/workspace/reseed` with `{"confirm": "reseed"}` only when you deliberately want to replace runtime workspace state with the generated manifest seed.
 
 ## Docker build
 
@@ -39,7 +51,16 @@ curl http://127.0.0.1:5000/healthz
 Expected response:
 
 ```json
-{"ok": true, "manifest": true, "workspace_db": true, "workspace_schema_version": 2}
+{
+  "ok": true,
+  "manifest": true,
+  "workspace_db": true,
+  "workspace_schema_version": 2,
+  "workspace_integrity": {
+    "status": "complete",
+    "repair_required": false
+  }
+}
 ```
 
 ## Runtime API surface
@@ -47,10 +68,12 @@ Expected response:
 The persisted workspace currently exposes:
 
 - `GET /api/workspace`
+- `POST /api/workspace/reseed`
 - `POST /api/projects`
 - `GET|PATCH /api/projects/<slug>`
 - `GET|PATCH /api/datasets/<slug>`
 - `GET|PATCH /api/figures/<slug>`
+- `POST /api/figures/<slug>/ai-review`
 - `GET|PATCH /api/manuscripts/<slug>`
 - `GET|POST /api/export-jobs`
 - `PATCH /api/export-jobs/<job_key>`
@@ -97,12 +120,16 @@ This rebuilds:
 - the real-data tutorial,
 - and the use-case catalog.
 
-If you want the persisted workspace to reseed from the regenerated manifest:
+If you want the persisted workspace to reseed from the regenerated manifest during local development:
 
 ```bash
-rm -f data/assayatlas.db
-./.venv/bin/python run.py
+curl -X POST \
+  -H "Content-Type: application/json" \
+  -d '{"confirm":"reseed"}' \
+  http://127.0.0.1:5000/api/workspace/reseed
 ```
+
+Deleting `data/assayatlas.db` is still acceptable for disposable local state, but production-like deployments should prefer the explicit reseed endpoint so the repair action is visible in logs and tests.
 
 ## Roll-forward notes
 
