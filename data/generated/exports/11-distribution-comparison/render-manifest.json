@@ -1,0 +1,132 @@
+{
+  "renderer": "matplotlib",
+  "renderer_contract": "assayatlas.figure_spec.v1",
+  "preset": {
+    "key": "nature_wide_panel",
+    "label": "Nature-style wide panel",
+    "description": "Two-column-compatible single-panel figure with editable vector text.",
+    "width_in": 7.2,
+    "height_in": 5.0,
+    "dpi": 600,
+    "raster_dpi": 600,
+    "font_family": "DejaVu Sans",
+    "base_font_size": 8.0,
+    "title_font_size": 8.8,
+    "axis_label_font_size": 7.8,
+    "tick_font_size": 7.0,
+    "panel_label_font_size": 10.5,
+    "line_width": 1.15,
+    "axis_line_width": 0.82,
+    "marker_size": 30,
+    "margin_in": 0.07,
+    "export_formats": [
+      "svg",
+      "pdf",
+      "png",
+      "tiff"
+    ],
+    "color_policy": "Colorblind-aware with direct labels or legends."
+  },
+  "figure_spec": {
+    "slug": "distribution-comparison",
+    "title": "Cell-State Distribution Shift",
+    "preset_key": "nature_wide_panel",
+    "preset": {
+      "key": "nature_wide_panel",
+      "label": "Nature-style wide panel",
+      "description": "Two-column-compatible single-panel figure with editable vector text.",
+      "width_in": 7.2,
+      "height_in": 5.0,
+      "dpi": 600,
+      "raster_dpi": 600,
+      "font_family": "DejaVu Sans",
+      "base_font_size": 8.0,
+      "title_font_size": 8.8,
+      "axis_label_font_size": 7.8,
+      "tick_font_size": 7.0,
+      "panel_label_font_size": 10.5,
+      "line_width": 1.15,
+      "axis_line_width": 0.82,
+      "marker_size": 30,
+      "margin_in": 0.07,
+      "export_formats": [
+        "svg",
+        "pdf",
+        "png",
+        "tiff"
+      ],
+      "color_policy": "Colorblind-aware with direct labels or legends."
+    },
+    "manuscript_role": "tutorial/workspace figure",
+    "scientific_question": "Compare full distributions, not just means, across three biological states.",
+    "panels": [
+      {
+        "key": "main",
+        "label": "A",
+        "title": "Cell-State Distribution Shift",
+        "plot_type": "Violin plot + one-way ANOVA",
+        "x_label": "Assay condition or predictor (category)",
+        "y_label": "Response readout (unitless index)",
+        "data_layers": [
+          {
+            "key": "source-1",
+            "label": "iris",
+            "source": "data/raw/iris.csv",
+            "x": "assay_condition",
+            "y": "response_readout",
+            "group": "biological_group",
+            "units": {
+              "x": "category",
+              "y": "unitless index"
+            },
+            "n": 150,
+            "replicate_type": "biological",
+            "role": "plotted source data"
+          }
+        ],
+        "statistical_layers": [
+          {
+            "method": "Violin plot + one-way ANOVA",
+            "comparisons": [],
+            "alpha": 0.05,
+            "correction": null,
+            "effect_size": null,
+            "p_value": "< 0.001",
+            "assumptions": [
+              "See generated methods text and source-data table."
+            ]
+          }
+        ],
+        "annotations": [
+          "Setosa mean = 5.01",
+          "Versicolor mean = 5.94",
+          "Virginica mean = 6.59"
+        ],
+        "legend": "Legend or direct labels preserve biological group identity.",
+        "source_data_paths": [
+          "data/raw/iris.csv"
+        ]
+      }
+    ],
+    "source_data_paths": [
+      "data/raw/iris.csv"
+    ],
+    "export_formats": [
+      "svg",
+      "pdf",
+      "png",
+      "tiff"
+    ],
+    "rendering_notes": [
+      "Exported on a fixed journal-preset canvas; no tight bounding-box cropping.",
+      "SVG/PDF text remains editable for manuscript drafting."
+    ]
+  },
+  "assets": {
+    "svg": "data/generated/exports/11-distribution-comparison/11-distribution-comparison.svg",
+    "pdf": "data/generated/exports/11-distribution-comparison/11-distribution-comparison.pdf",
+    "png": "data/generated/exports/11-distribution-comparison/11-distribution-comparison.png",
+    "tiff": "data/generated/exports/11-distribution-comparison/11-distribution-comparison.tiff"
+  },
+  "vector_text_policy": "SVG text remains editable; PDF embeds TrueType-compatible text."
+}

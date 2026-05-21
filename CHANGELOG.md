@@ -2,6 +2,29 @@
 
 All notable changes to AssayAtlas will be documented in this file.
 
+## v0.1.3
+
+Released on May 21, 2026.
+
+### Added
+
+- A FigureSpec-based publication engine with journal presets, render manifests, and deterministic publication preflight reports.
+- Publication QA summaries across workspace, project, manuscript, tutorial, and figure-detail views.
+- A dedicated Figure Engine documentation page.
+- A Matched Neuroresponse Study workspace so all 20 tutorial workflows are represented by live figure drafts.
+
+### Changed
+
+- All 20 generated figures now export through journal-aware publication constraints and pass deterministic preflight.
+- Heatmap figures now render as vector-safe SVG/PDF assets instead of embedding raster colorbar images.
+- Publication bundles now include quality artifacts where available, including render manifests and preflight JSON.
+- Workspace readiness wording now uses user-facing journal-preflight language and avoids green success states for partially checked figures.
+
+### Fixed
+
+- Workspace figure draft counts now align with the 20-workflow tutorial catalog.
+- Mobile workspace QA cards avoid horizontal overflow and account for sticky-header scroll positioning.
+
 ## v0.1.2
 
 Released on April 2, 2026.

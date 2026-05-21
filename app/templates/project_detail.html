@@ -39,6 +39,13 @@
         <span>Next review</span>
         <strong data-bind="next_review">{{ project.next_review }}</strong>
       </div>
+      {% if project.publication_quality_summary %}
+        <div class="summary-kicker summary-kicker-stacked">
+          <span>Publication QA</span>
+          <strong>{{ project.publication_quality_summary.label }}</strong>
+          <em>{{ project.publication_quality_summary.detail }}</em>
+        </div>
+      {% endif %}
     </aside>
   </section>
 
@@ -150,6 +157,15 @@
           </div>
           <h3><a href="{{ url_for('figure_detail', slug=figure.slug) }}">{{ figure.title }}</a></h3>
           <p>{{ figure.next_action }}</p>
+          {% if figure.publication_quality %}
+            <div class="figure-quality-row figure-quality-{{ figure.publication_quality.tone }}">
+              <span>Preflight {{ figure.publication_quality.verdict_label }}</span>
+              {% if figure.publication_quality.score is not none %}
+                <strong>{{ figure.publication_quality.score }}/100</strong>
+              {% endif %}
+              <em>{{ figure.publication_quality.preset_label }}</em>
+            </div>
+          {% endif %}
           <div class="card-footer">
             <div>
               <span class="muted">Owner</span>

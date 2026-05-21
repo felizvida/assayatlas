@@ -76,6 +76,7 @@ class ManifestBuilderUnitTest(unittest.TestCase):
             dataset_vendors=(),
             environment_preparer=lambda vendors: None,
             publication_packager=fake_publication_assets,
+            publication_quality_attacher=lambda item: {},
             dataset_library_builder=lambda use_cases: [{"slug": "dataset", "path": use_cases[0]["data_files"][0]}],
             workspace_builder=lambda use_cases, datasets: {"projects": [], "datasets": datasets, "figure_drafts": use_cases},
         )

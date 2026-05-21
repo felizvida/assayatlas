@@ -32,6 +32,13 @@ The current implementation is a production-oriented product shell for a single s
   - The first service is the Figure Review Copilot, which sends app-owned figure/project/manuscript context to OpenAI and validates the returned publication-readiness review against a strict structured schema.
   - AI suggestions are advisory only; statistics, exports, database records, and user edits remain owned by the AssayAtlas application core.
   - Completed AI reviews are captured in the workspace event log for auditability, including model, prompt version, readiness score, verdict, and the returned review payload.
+- `app/figure_engine.py`
+  - Defines the renderer-neutral `FigureSpec` contract, panel/data/statistical layer metadata, and enforceable journal presets.
+  - Applies Matplotlib publication defaults that keep SVG text editable and PDF text TrueType-compatible.
+  - Exports figure assets with render manifests so manuscript bundles can preserve the preset and scientific figure contract.
+- `app/publication_preflight.py`
+  - Runs deterministic manuscript-readiness checks before AI review or human polish.
+  - Blocks rasterized SVG boards, missing source data, missing export formats, unreadable preset sizes, and incomplete graph-stat-data metadata.
 - `app/relational_schema.py`
   - Captures the next relational domain-model target as executable schema drafts.
   - Keeps the project, dataset, analysis-run, figure, manuscript, export, and audit-event migration target visible before routes are switched.
@@ -51,10 +58,11 @@ The current implementation is a production-oriented product shell for a single s
 1. Source datasets are stored in `data/raw/`.
 2. `ManifestBuilder` prepares the offline-friendly source datasets and dispatches each use case through the registered feature builder.
 3. The builder registry returns workflow-specific outputs, which are packaged into publication assets and assembled into a canonical manifest JSON file.
-4. The runtime seeds persisted workspace records from the generated manifest when the workspace database is empty.
-5. If a non-empty workspace is incomplete, the runtime enters a repair-required state instead of silently reseeding over stored records.
-6. The Flask app reads tutorial/docs content from the file-backed manifest layer and reads workspace, project, dataset, manuscript, and figure pages from the persisted runtime service.
-7. Screenshots can then be captured from the real pages and referenced from the training docs.
+4. Every generated figure writes a render manifest and deterministic publication preflight report beside the export assets.
+5. The runtime seeds persisted workspace records from the generated manifest when the workspace database is empty.
+6. If a non-empty workspace is incomplete, the runtime enters a repair-required state instead of silently reseeding over stored records.
+7. The Flask app reads tutorial/docs content from the file-backed manifest layer and reads workspace, project, dataset, manuscript, and figure pages from the persisted runtime service.
+8. Screenshots can then be captured from the real pages and referenced from the training docs.
 
 ## Why the generator matters
 
@@ -82,6 +90,7 @@ That keeps the repo aligned. If a use case changes, the app and docs change toge
 - The runtime validation module now gives write APIs a replaceable seam of their own, so field rules can evolve without reopening the repository implementation.
 - The runtime now exposes integrity diagnostics and requires an explicit reseed path for partial databases, which prevents accidental data loss as write-heavy workflows expand.
 - The AI layer now sits behind a provider interface, so OpenAI calls are optional in local development, mockable in tests, and replaceable without changing templates or route payload contracts.
+- The figure engine now separates figure intent from renderer implementation through `FigureSpec`, journal presets, render manifests, and preflight reports across all generated tutorial/workspace figures.
 - Relational schema drafts document the intended replacement for JSON-blob entity tables before SQLAlchemy/Alembic are introduced.
 - The test suite now mixes full-stack smoke coverage with focused unit tests for the content layer, runtime models, runtime workspace repository, runtime API, and manifest-builder seams.
 

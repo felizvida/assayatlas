@@ -23,4 +23,4 @@
 | 17 | Responder Frequency Contingency Map | Categorical | Chi-square test + normalized heatmap | `data/raw/Titanic.csv` |
 | 18 | Exposure-Associated Cancer Risk Model | Categorical | Logistic regression with odds-ratio view | `data/raw/esoph.csv` |
 | 19 | Assay Plate QC and Outlier Review | Quality Control | IQR outlier flagging + scatter and box plot | `data/raw/airquality.csv` |
-| 20 | Mechanism-of-Action Manuscript Board | Figure Composition | Four-panel figure composition | `data/generated/two-group-supplement-comparison.csv` |
+| 20 | Publication-Grade Figure Rendering Board | Figure Composition | Four-panel figure composition | `data/raw/ToothGrowth.csv` |

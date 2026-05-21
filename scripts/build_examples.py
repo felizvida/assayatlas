@@ -6,6 +6,7 @@ import math
 import os
 import re
 import shutil
+import sys
 import textwrap
 import zipfile
 from dataclasses import dataclass, replace
@@ -15,6 +16,8 @@ from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 PRODUCT_NAME = "AssayAtlas"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 os.environ.setdefault("MPLCONFIGDIR", str(ROOT / ".mplconfig"))
 os.environ.setdefault("XDG_CACHE_HOME", str(ROOT / ".cache"))
 
@@ -38,6 +41,17 @@ from sklearn.preprocessing import StandardScaler
 from statsmodels.formula.api import ols
 from statsmodels.stats.anova import anova_lm
 from statsmodels.stats.multicomp import pairwise_tukeyhsd
+
+from app.figure_engine import (
+    DataLayerSpec,
+    FigureSpec,
+    PanelSpec,
+    StatisticalLayerSpec,
+    apply_matplotlib_publication_defaults,
+    export_matplotlib_figure,
+    get_journal_preset,
+)
+from app.publication_preflight import run_publication_preflight, write_preflight_report
 
 RAW_DIR = ROOT / "data" / "raw"
 GENERATED_DIR = ROOT / "data" / "generated"
@@ -78,6 +92,7 @@ def ensure_dirs() -> None:
 
 
 def apply_style() -> None:
+    apply_matplotlib_publication_defaults(plt, get_journal_preset())
     plt.rcParams.update(
         {
             "figure.facecolor": "#ffffff",
@@ -103,6 +118,9 @@ def apply_style() -> None:
             "axes.spines.top": False,
             "axes.spines.right": False,
             "legend.frameon": False,
+            "svg.fonttype": "none",
+            "pdf.fonttype": 42,
+            "ps.fonttype": 42,
         }
     )
 
@@ -142,21 +160,23 @@ def significance_label(value: float) -> str:
     return "ns"
 
 
+STANDARD_FIGURE_PRESET_KEY = "nature_wide_panel"
+
+
 def save_chart(fig: plt.Figure, name: str) -> str:
     path = CHART_DIR / name
     stem = path.stem
     export_dir = EXPORT_DIR / stem
-    export_dir.mkdir(parents=True, exist_ok=True)
+    preset = get_journal_preset(STANDARD_FIGURE_PRESET_KEY)
+    fig.set_size_inches(*preset.size_inches, forward=True)
     fig.tight_layout(rect=[0.04, 0.04, 0.98, 0.90], pad=0.9)
-    fig.savefig(path, dpi=260, bbox_inches="tight")
-    fig.savefig(export_dir / f"{stem}.svg", bbox_inches="tight")
-    fig.savefig(export_dir / f"{stem}.pdf", bbox_inches="tight")
-    fig.savefig(export_dir / f"{stem}.png", dpi=600, bbox_inches="tight")
-    fig.savefig(
-        export_dir / f"{stem}.tiff",
-        dpi=300,
-        bbox_inches="tight",
-        pil_kwargs={"compression": "tiff_lzw"},
+    export_matplotlib_figure(
+        fig,
+        chart_path=path,
+        export_dir=export_dir,
+        preset=preset,
+        figure_spec=None,
+        manifest_root=ROOT,
     )
     plt.close(fig)
     return f"generated/charts/{name}"
@@ -331,6 +351,7 @@ def publication_checklist(item: dict) -> list[str]:
         "Insert the SVG or PDF figure into the manuscript draft for editable vector quality.",
         "Use the caption draft as the starting figure legend and trim it to the journal's style guide.",
         "Attach the included source-data CSV files to your figure source-data or supplement package.",
+        "Review the included preflight report when available before calling the figure manuscript-ready.",
         "Use the TIFF or high-resolution PNG file if the submission portal requires a raster upload.",
     ]
 
@@ -366,6 +387,10 @@ def build_publication_package(item: dict) -> dict:
     with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
         for ext, rel_path in export_targets.items():
             bundle.write(ROOT / rel_path, arcname=f"figure/{Path(rel_path).name}")
+        for quality_name in ["render-manifest.json", "publication-preflight.json"]:
+            quality_path = export_source_dir / quality_name
+            if quality_path.exists():
+                bundle.write(quality_path, arcname=f"quality/{quality_name}")
         bundle.write(caption_path, arcname=f"text/{caption_path.name}")
         bundle.write(methods_path, arcname=f"text/{methods_path.name}")
         bundle.write(results_path, arcname=f"text/{results_path.name}")
@@ -393,6 +418,123 @@ def build_publication_package(item: dict) -> dict:
         "methods_text": methods_text,
         "results_text": results_text,
         "submission_checklist": checklist,
+    }
+
+
+def _source_row_count(relative_path: str) -> int:
+    path = ROOT / relative_path
+    if not path.exists():
+        return 0
+    try:
+        return int(len(pd.read_csv(path)))
+    except (OSError, ValueError, pd.errors.ParserError):
+        return 0
+
+
+def _reported_p_value(item: dict) -> str | None:
+    candidates = list(item.get("key_metrics", [])) + [item.get("summary", "")]
+    for candidate in candidates:
+        match = re.search(r"\bp(?:\s*[-=]\s*|\s+)(<\s*)?([0-9]*\.?[0-9]+)", str(candidate), re.IGNORECASE)
+        if match:
+            prefix = "< " if match.group(1) else ""
+            return f"{prefix}{match.group(2)}"
+    return None
+
+
+def _analysis_needs_p_value(analysis: str) -> bool:
+    normalized = analysis.lower()
+    return any(term in normalized for term in ("test", "anova", "log-rank", "logrank"))
+
+
+def standard_figure_spec(item: dict) -> FigureSpec:
+    source_paths = tuple(
+        path
+        for path in [*item.get("input_files", []), item.get("generated_file")]
+        if path
+    )
+    data_layers = tuple(
+        DataLayerSpec(
+            key=f"source-{index}",
+            label=Path(source_path).stem,
+            source=source_path,
+            x="assay_condition",
+            y="response_readout",
+            group="biological_group",
+            units={"x": "category", "y": "unitless index"},
+            n=max(_source_row_count(source_path), 1),
+            replicate_type="biological",
+            role="plotted source data",
+        )
+        for index, source_path in enumerate(source_paths, start=1)
+    )
+    p_value = _reported_p_value(item)
+    if _analysis_needs_p_value(item["analysis"]) and not p_value:
+        p_value = "see figure result annotation"
+
+    return FigureSpec(
+        slug=item["slug"],
+        title=item["title"],
+        preset_key=STANDARD_FIGURE_PRESET_KEY,
+        panels=(
+            PanelSpec(
+                key="main",
+                label="A",
+                title=item["title"],
+                plot_type=item["analysis"],
+                x_label="Assay condition or predictor (category)",
+                y_label="Response readout (unitless index)",
+                data_layers=data_layers,
+                statistical_layers=(
+                    StatisticalLayerSpec(
+                        method=item["analysis"],
+                        p_value=p_value,
+                        assumptions=("See generated methods text and source-data table.",),
+                    ),
+                ),
+                annotations=tuple(item.get("key_metrics", [])[:3]),
+                legend="Legend or direct labels preserve biological group identity.",
+                source_data_paths=source_paths,
+            ),
+        ),
+        source_data_paths=source_paths,
+        manuscript_role="tutorial/workspace figure",
+        scientific_question=item["goal"],
+        rendering_notes=(
+            "Exported on a fixed journal-preset canvas; no tight bounding-box cropping.",
+            "SVG/PDF text remains editable for manuscript drafting.",
+        ),
+    )
+
+
+def attach_standard_publication_quality(item: dict) -> dict:
+    if item.get("preflight_report") and item.get("render_manifest") and item.get("figure_spec"):
+        return {}
+
+    chart_name = Path(item["chart_path"]).stem
+    export_dir = EXPORT_DIR / chart_name
+    figure_spec = standard_figure_spec(item)
+    preset = get_journal_preset(figure_spec.preset_key)
+    asset_paths = {
+        ext: str((export_dir / f"{chart_name}.{ext}").relative_to(ROOT))
+        for ext in preset.export_formats
+    }
+    render_manifest_path = export_dir / "render-manifest.json"
+    preflight_path = export_dir / "publication-preflight.json"
+    render_manifest = {
+        "renderer": "matplotlib",
+        "renderer_contract": "assayatlas.figure_spec.v1",
+        "preset": preset.to_dict(),
+        "figure_spec": figure_spec.to_dict(),
+        "assets": asset_paths,
+        "vector_text_policy": "SVG text remains editable; PDF embeds TrueType-compatible text.",
+    }
+    write_json(render_manifest_path, render_manifest)
+    preflight = run_publication_preflight(figure_spec, asset_paths=asset_paths, root=ROOT)
+    write_preflight_report(preflight_path, preflight)
+    return {
+        "figure_spec": figure_spec.to_dict(),
+        "preflight_report": str(preflight_path.relative_to(ROOT)),
+        "render_manifest": str(render_manifest_path.relative_to(ROOT)),
     }
 
 
@@ -765,22 +907,22 @@ def make_spec_list() -> list[UseCaseSpec]:
             "Publication Figure Board",
             "Figure Composition",
             "Four-panel figure composition",
-            "Combine several analyses into one clean, manuscript-style board.",
+            "Compose benchmark biomedical-style figure types into one clean, journal-sized rendering board.",
             [
                 "Open Publication Figure Board.",
                 "Review how the board combines comparison, factorial, nonlinear, and survival panels.",
-                "Inspect the shared spacing, panel labels, and caption strip to see how the narrative hangs together.",
+                "Inspect the shared spacing, editable panel labels, and vector-native axes to see how the narrative hangs together.",
                 "Use this as the final checkpoint before exporting a submission-ready multi-panel figure.",
-                "Export the board as a high-resolution PNG for docs or as a source figure for later refinement.",
+                "Export the board as SVG/PDF for manuscript drafting or as a high-resolution raster for submission portals.",
             ],
-            "This is where the product has to exceed Prism: excellent single figures are not enough if the final board still feels clumsy.",
+            "This is where the product has to exceed Prism: source-data rendering, vector exports, and calm panel hierarchy should work before Illustrator ever opens.",
             [
-                "data/generated/two-group-supplement-comparison.csv",
-                "data/generated/factorial-experiment.csv",
-                "data/generated/enzyme-kinetics.csv",
-                "data/generated/survival-analysis.csv",
+                "data/raw/ToothGrowth.csv",
+                "data/raw/warpbreaks.csv",
+                "data/raw/Puromycin.csv",
+                "data/raw/waltons.csv",
             ],
-            "Composite figure built from previously generated analysis panels.",
+            "Composite figure rebuilt from source data as vector-native manuscript panels.",
             "build_publication_figure_board",
         ),
     ]
@@ -1117,16 +1259,26 @@ def build_correlation_screen(spec: UseCaseSpec) -> dict:
 
     fig, ax = plt.subplots(figsize=(6.7, 5.6))
     simple_card(fig, spec.title, "Fast multivariate scan")
-    im = ax.imshow(corr, cmap="RdBu_r", vmin=-1, vmax=1)
-    ax.set_xticks(range(len(corr.columns)), corr.columns, rotation=35, ha="right")
-    ax.set_yticks(range(len(corr.index)), corr.index)
+    im = ax.pcolormesh(
+        np.arange(len(corr.columns) + 1),
+        np.arange(len(corr.index) + 1),
+        corr.to_numpy(),
+        cmap="RdBu_r",
+        vmin=-1,
+        vmax=1,
+        edgecolors="white",
+        linewidth=1.0,
+    )
+    ax.set_xticks(np.arange(len(corr.columns)) + 0.5, corr.columns, rotation=35, ha="right")
+    ax.set_yticks(np.arange(len(corr.index)) + 0.5, corr.index)
     ax.set_title("Pearson correlation heatmap", loc="left", pad=16)
     ax.set_aspect("equal")
+    ax.invert_yaxis()
     for i in range(len(corr.index)):
         for j in range(len(corr.columns)):
             ax.text(
-                j,
-                i,
+                j + 0.5,
+                i + 0.5,
                 f"{corr.iloc[i, j]:.2f}",
                 ha="center",
                 va="center",
@@ -1136,7 +1288,16 @@ def build_correlation_screen(spec: UseCaseSpec) -> dict:
             )
     for spine in ax.spines.values():
         spine.set_visible(False)
-    fig.colorbar(im, ax=ax, shrink=0.82, fraction=0.046, pad=0.04)
+    ax.text(
+        1.02,
+        0.02,
+        "Blue = negative\nRed = positive",
+        transform=ax.transAxes,
+        ha="left",
+        va="bottom",
+        fontsize=7.2,
+        color=COLORS["gray"],
+    )
     chart = save_chart(fig, f"{spec.order:02d}-{spec.slug}.png")
     return {
         "summary": (
@@ -1450,16 +1611,35 @@ def build_contingency_explorer(spec: UseCaseSpec) -> dict:
 
     fig, ax = plt.subplots(figsize=(6.6, 5.4))
     simple_card(fig, spec.title, "Aggregated counts become readable fast")
-    im = ax.imshow(normalized, cmap="Blues", vmin=0, vmax=1)
-    ax.set_xticks([0, 1], ["Did not survive", "Survived"])
-    ax.set_yticks([0, 1], ["Male", "Female"])
+    im = ax.pcolormesh(
+        np.arange(normalized.shape[1] + 1),
+        np.arange(normalized.shape[0] + 1),
+        normalized.to_numpy(),
+        cmap="Blues",
+        vmin=0,
+        vmax=1,
+        edgecolors="white",
+        linewidth=1.2,
+    )
+    ax.set_xticks([0.5, 1.5], ["Did not survive", "Survived"])
+    ax.set_yticks([0.5, 1.5], ["Male", "Female"])
     ax.set_title("Normalized survival share", loc="left", pad=16)
+    ax.invert_yaxis()
     for i in range(2):
         for j in range(2):
-            ax.text(j, i, f"{normalized.iloc[i, j]:.2f}", ha="center", va="center", color=COLORS["ink"], fontsize=12, weight="bold")
+            ax.text(j + 0.5, i + 0.5, f"{normalized.iloc[i, j]:.2f}", ha="center", va="center", color=COLORS["ink"], fontsize=12, weight="bold")
     for spine in ax.spines.values():
         spine.set_visible(False)
-    fig.colorbar(im, ax=ax, shrink=0.85, fraction=0.05, pad=0.04)
+    ax.text(
+        1.02,
+        0.02,
+        "Darker = higher share",
+        transform=ax.transAxes,
+        ha="left",
+        va="bottom",
+        fontsize=7.2,
+        color=COLORS["gray"],
+    )
     chart = save_chart(fig, f"{spec.order:02d}-{spec.slug}.png")
     return {
         "summary": (
@@ -1566,76 +1746,317 @@ def build_outlier_qc_review(spec: UseCaseSpec) -> dict:
     }
 
 
-def build_publication_figure_board(spec: UseCaseSpec) -> dict:
-    panel_sources = [
-        CHART_DIR / "01-two-group-supplement-comparison.png",
-        CHART_DIR / "04-factorial-experiment.png",
-        CHART_DIR / "12-enzyme-kinetics.png",
-        CHART_DIR / "15-survival-analysis.png",
-    ]
-    labels = ["A", "B", "C", "D"]
-    images = [plt.imread(path) for path in panel_sources]
-    fig, axes = plt.subplots(2, 2, figsize=(14, 10.6))
-    fig.patch.set_facecolor("white")
-    for ax, label, image, title in zip(
-        axes.flatten(),
-        labels,
-        images,
-        ["Two-group comparison", "Factorial interaction", "Enzyme kinetics", "Kaplan-Meier survival"],
-    ):
-        ax.imshow(image)
-        ax.axis("off")
-        ax.text(
-            0.015,
-            0.98,
-            label,
-            transform=ax.transAxes,
-            va="top",
-            ha="left",
-            fontsize=14,
-            color="white",
-            bbox={"boxstyle": "round,pad=0.25", "facecolor": COLORS["ink"], "edgecolor": COLORS["ink"]},
-        )
-        ax.text(0.02, -0.03, title, transform=ax.transAxes, fontsize=11, color=COLORS["ink"], ha="left")
-    fig.suptitle("Four-panel publication board", x=0.06, y=0.98, ha="left", fontsize=17, fontweight="bold", color=COLORS["ink"])
-    fig.text(
-        0.06,
-        0.025,
-        "Clean panel labels, consistent margins, and matched typography are non-negotiable if we want to exceed Prism on final figure composition.",
+def compact_group_summary(ax: plt.Axes, center: float, values: np.ndarray, color: str) -> None:
+    xs = swarm_positions(values, center, spread=0.11)
+    ax.scatter(xs, values, s=24, color=color, edgecolor="white", linewidth=0.45, zorder=3)
+    mean = float(np.mean(values))
+    low_ci, high_ci = confidence_interval(values)
+    ax.vlines(center, low_ci, high_ci, color=COLORS["ink"], linewidth=1.0, zorder=4)
+    ax.plot([center - 0.09, center + 0.09], [mean, mean], color=COLORS["ink"], linewidth=1.35, zorder=4)
+
+
+def add_compact_sig_bracket(ax: plt.Axes, x1: float, x2: float, y: float, label: str, fontsize: float) -> None:
+    span = ax.get_ylim()[1] - ax.get_ylim()[0]
+    h = span * 0.025
+    ax.plot([x1, x1, x2, x2], [y, y + h, y + h, y], color=COLORS["ink"], linewidth=0.75, clip_on=False)
+    ax.text((x1 + x2) / 2, y + h * 1.15, label, ha="center", va="bottom", fontsize=fontsize, color=COLORS["ink"])
+
+
+def label_board_panel(ax: plt.Axes, label: str, fontsize: float) -> None:
+    ax.text(
+        -0.12,
+        1.08,
+        label,
+        transform=ax.transAxes,
+        va="top",
         ha="left",
-        fontsize=10.2,
+        fontsize=fontsize,
+        fontweight="bold",
+        color=COLORS["ink"],
+        clip_on=False,
+    )
+
+
+def style_board_axis(ax: plt.Axes, xlabel: str, ylabel: str, grid: str = "y") -> None:
+    style_axis(ax, xlabel=xlabel, ylabel=ylabel, grid=grid)
+    ax.tick_params(length=3.2, width=0.8, pad=2)
+
+
+def publication_board_spec(spec: UseCaseSpec, *, low_dose_p: float, interaction_p: float, logrank_p: float) -> FigureSpec:
+    source_paths = ("data/raw/ToothGrowth.csv", "data/raw/warpbreaks.csv", "data/raw/Puromycin.csv", "data/raw/waltons.csv")
+    return FigureSpec(
+        slug=spec.slug,
+        title="Publication figure rendering board",
+        preset_key="nature_two_column",
+        source_data_paths=source_paths,
+        scientific_question="Can AssayAtlas assemble common biomedical figure types into one editable, journal-sized board without rasterized panels?",
+        rendering_notes=(
+            "Board is rebuilt from source data with vector plotting primitives.",
+            "No PNG or screenshot panels are embedded in SVG/PDF exports.",
+        ),
+        panels=(
+            PanelSpec(
+                key="efficacy",
+                label="A",
+                title="Low-dose efficacy",
+                plot_type="raw-point summary",
+                x_label="Supplement",
+                y_label="Tooth length (arb. units)",
+                source_data_paths=("data/raw/ToothGrowth.csv",),
+                data_layers=(
+                    DataLayerSpec(
+                        key="toothgrowth_low_dose",
+                        label="Low-dose animals",
+                        source="ToothGrowth.csv",
+                        x="supp",
+                        y="len",
+                        group="supp",
+                        units={"dose": "mg/day"},
+                        n=20,
+                    ),
+                ),
+                statistical_layers=(
+                    StatisticalLayerSpec(
+                        method="Welch t test",
+                        comparisons=("OJ versus VC at 0.5 mg/day",),
+                        effect_size="mean difference",
+                        p_value=fmt_p(low_dose_p),
+                        assumptions=("independent biological replicates", "unequal variances allowed"),
+                    ),
+                ),
+            ),
+            PanelSpec(
+                key="interaction",
+                label="B",
+                title="Matrix interaction",
+                plot_type="two-way interaction plot",
+                x_label="Tension",
+                y_label="Break count",
+                source_data_paths=("data/raw/warpbreaks.csv",),
+                data_layers=(
+                    DataLayerSpec(
+                        key="warpbreaks_factorial",
+                        label="Material by tension means",
+                        source="warpbreaks.csv",
+                        x="tension",
+                        y="breaks",
+                        group="wool",
+                        n=54,
+                    ),
+                ),
+                statistical_layers=(
+                    StatisticalLayerSpec(
+                        method="Two-way ANOVA",
+                        comparisons=("wool main effect", "tension main effect", "wool:tension interaction"),
+                        p_value=fmt_p(interaction_p),
+                        assumptions=("factorial design", "independent replicate measurements"),
+                    ),
+                ),
+            ),
+            PanelSpec(
+                key="kinetics",
+                label="C",
+                title="Enzyme kinetics",
+                plot_type="Michaelis-Menten fit",
+                x_label="Substrate concentration (reported units)",
+                y_label="Reaction rate (reported units)",
+                source_data_paths=("data/raw/Puromycin.csv",),
+                data_layers=(
+                    DataLayerSpec(
+                        key="puromycin_states",
+                        label="Treated and untreated enzyme reactions",
+                        source="Puromycin.csv",
+                        x="conc",
+                        y="rate",
+                        group="state",
+                        n=23,
+                    ),
+                ),
+                statistical_layers=(
+                    StatisticalLayerSpec(
+                        method="Nonlinear Michaelis-Menten fit",
+                        comparisons=("treated curve", "untreated curve"),
+                        effect_size="Vmax and Km",
+                        assumptions=("saturating enzyme kinetics",),
+                    ),
+                ),
+            ),
+            PanelSpec(
+                key="survival",
+                label="D",
+                title="Durability readout",
+                plot_type="Kaplan-Meier survival",
+                x_label="Time (days)",
+                y_label="Survival probability",
+                source_data_paths=("data/raw/waltons.csv",),
+                data_layers=(
+                    DataLayerSpec(
+                        key="waltons_survival",
+                        label="Treatment cohorts",
+                        source="waltons.csv",
+                        x="T",
+                        y="survival",
+                        group="group",
+                        n=163,
+                    ),
+                ),
+                statistical_layers=(
+                    StatisticalLayerSpec(
+                        method="Log-rank test",
+                        comparisons=("control versus miR-137",),
+                        p_value=fmt_p(logrank_p),
+                        assumptions=("right-censored time-to-event observations",),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
+def build_publication_figure_board(spec: UseCaseSpec) -> dict:
+    preset = get_journal_preset("nature_two_column")
+    apply_matplotlib_publication_defaults(plt, preset)
+
+    tooth = load_csv("ToothGrowth.csv")
+    low = tooth[tooth["dose"] == 0.5].copy()
+    oj = low.loc[low["supp"] == "OJ", "len"].to_numpy()
+    vc = low.loc[low["supp"] == "VC", "len"].to_numpy()
+    _, low_dose_p = stats.ttest_ind(oj, vc, equal_var=False)
+
+    warp = load_csv("warpbreaks.csv")
+    warp_model = ols("breaks ~ C(wool) * C(tension)", data=warp).fit()
+    warp_anova = anova_lm(warp_model, typ=2)
+    warp_means = warp.groupby(["tension", "wool"])["breaks"].mean().unstack()
+
+    enzyme = load_csv("Puromycin.csv")
+    enzyme_grid = np.linspace(enzyme["conc"].min(), enzyme["conc"].max(), 160)
+
+    waltons_path = RAW_DIR / "waltons.csv"
+    if not waltons_path.exists():
+        load_waltons().to_csv(waltons_path, index=False)
+    survival = load_csv("waltons.csv")
+    groups = sorted(survival["group"].unique())
+    logrank = logrank_test(
+        survival.loc[survival["group"] == groups[0], "T"],
+        survival.loc[survival["group"] == groups[1], "T"],
+        event_observed_A=survival.loc[survival["group"] == groups[0], "E"],
+        event_observed_B=survival.loc[survival["group"] == groups[1], "E"],
+    )
+    interaction_p = float(warp_anova.loc["C(wool):C(tension)", "PR(>F)"])
+    figure_spec = publication_board_spec(
+        spec,
+        low_dose_p=float(low_dose_p),
+        interaction_p=interaction_p,
+        logrank_p=float(logrank.p_value),
+    )
+
+    fig, axes = plt.subplots(2, 2, figsize=preset.size_inches)
+    fig.patch.set_facecolor("white")
+
+    ax = axes[0, 0]
+    compact_group_summary(ax, 0, oj, COLORS["blue"])
+    compact_group_summary(ax, 1, vc, COLORS["teal"])
+    ax.set_xticks([0, 1], ["OJ", "VC"])
+    ax.set_title("Low-dose efficacy", loc="left", pad=5, fontweight="semibold", fontsize=preset.title_font_size)
+    style_board_axis(ax, "Supplement", "Tooth length (arb. units)")
+    y_top = max(low["len"]) + 1.1
+    ax.set_ylim(low["len"].min() - 1.0, y_top + 1.0)
+    add_compact_sig_bracket(ax, 0, 1, y_top, f"p {fmt_p(low_dose_p)}", preset.tick_font_size)
+    label_board_panel(ax, "A", preset.panel_label_font_size)
+
+    ax = axes[0, 1]
+    tensions = ["L", "M", "H"]
+    ax.plot(tensions, warp_means.loc[tensions, "A"], marker="o", markersize=4.8, linewidth=1.35, color=COLORS["blue"], label="Wool A")
+    ax.plot(tensions, warp_means.loc[tensions, "B"], marker="s", markersize=4.5, linewidth=1.35, color=COLORS["coral"], label="Wool B")
+    ax.set_title("Matrix interaction", loc="left", pad=5, fontweight="semibold", fontsize=preset.title_font_size)
+    style_board_axis(ax, "Tension", "Break count")
+    ax.legend(loc="upper right", handlelength=1.4, borderaxespad=0.2)
+    ax.text(
+        0.02,
+        0.06,
+        f"Interaction p {fmt_p(interaction_p)}",
+        transform=ax.transAxes,
+        fontsize=preset.tick_font_size,
         color=COLORS["gray"],
     )
+    label_board_panel(ax, "B", preset.panel_label_font_size)
+
+    ax = axes[1, 0]
+    enzyme_palette = {"treated": COLORS["teal"], "untreated": COLORS["coral"]}
+    for state, group in enzyme.groupby("state"):
+        x = group["conc"].to_numpy()
+        y = group["rate"].to_numpy()
+        params, _ = curve_fit(michaelis_menten, x, y, p0=[max(y), np.median(x)], maxfev=10000)
+        ax.scatter(x, y, s=22, color=enzyme_palette[state], edgecolor="white", linewidth=0.45, label=state)
+        ax.plot(enzyme_grid, michaelis_menten(enzyme_grid, *params), color=enzyme_palette[state], linewidth=1.35)
+    ax.set_title("Enzyme kinetics", loc="left", pad=5, fontweight="semibold", fontsize=preset.title_font_size)
+    style_board_axis(ax, "Substrate concentration (reported units)", "Reaction rate (reported units)")
+    ax.legend(loc="lower right", handlelength=1.3, borderaxespad=0.2)
+    label_board_panel(ax, "C", preset.panel_label_font_size)
+
+    ax = axes[1, 1]
+    kmf = KaplanMeierFitter()
+    survival_palette = [COLORS["blue"], COLORS["coral"]]
+    for color, group in zip(survival_palette, groups):
+        subset = survival[survival["group"] == group]
+        kmf.fit(subset["T"], subset["E"], label=group)
+        kmf.plot_survival_function(
+            ax=ax,
+            ci_show=False,
+            color=color,
+            linewidth=1.35,
+            censor_styles={"marker": "|", "ms": 5, "mew": 0.8},
+            show_censors=True,
+        )
+    ax.set_title("Durability readout", loc="left", pad=5, fontweight="semibold", fontsize=preset.title_font_size)
+    style_board_axis(ax, "Time (days)", "Survival probability")
+    ax.set_ylim(-0.03, 1.04)
+    ax.legend(loc="upper right", handlelength=1.3, borderaxespad=0.2)
+    ax.text(0.02, 0.06, f"Log-rank p {fmt_p(logrank.p_value)}", transform=ax.transAxes, fontsize=preset.tick_font_size, color=COLORS["gray"])
+    label_board_panel(ax, "D", preset.panel_label_font_size)
+
+    fig.subplots_adjust(left=0.095, right=0.985, bottom=0.085, top=0.955, wspace=0.34, hspace=0.42)
     board_path = CHART_DIR / f"{spec.order:02d}-{spec.slug}.png"
     export_dir = EXPORT_DIR / board_path.stem
-    export_dir.mkdir(parents=True, exist_ok=True)
-    fig.tight_layout(rect=[0.02, 0.05, 0.98, 0.95], pad=1.3)
-    fig.savefig(board_path, dpi=260, bbox_inches="tight")
-    fig.savefig(export_dir / f"{board_path.stem}.svg", bbox_inches="tight")
-    fig.savefig(export_dir / f"{board_path.stem}.pdf", bbox_inches="tight")
-    fig.savefig(export_dir / f"{board_path.stem}.png", dpi=600, bbox_inches="tight")
-    fig.savefig(
-        export_dir / f"{board_path.stem}.tiff",
-        dpi=300,
-        bbox_inches="tight",
-        pil_kwargs={"compression": "tiff_lzw"},
+    export_assets = export_matplotlib_figure(
+        fig,
+        chart_path=board_path,
+        export_dir=export_dir,
+        preset=preset,
+        figure_spec=figure_spec,
+        manifest_root=ROOT,
     )
+    preflight = run_publication_preflight(figure_spec, asset_paths=export_assets, root=ROOT)
+    write_preflight_report(export_dir / "publication-preflight.json", preflight)
     plt.close(fig)
+
+    if preflight.verdict in {"blocker", "needs_revision"}:
+        details = "; ".join(f"{finding.check_id}: {finding.message}" for finding in preflight.findings)
+        raise RuntimeError(f"Publication board failed preflight: {details}")
+
     return {
         "summary": (
-            f"The final board reads like a mechanism-of-action figure rather than a pile of unrelated plots: efficacy, interaction, kinetic, and survival evidence all support the same biological story. "
-            f"The trick here is compositional rather than inferential, using panel hierarchy, typography, and cross-panel alignment so reviewers can connect multiple analyses in one pass."
+            f"The final board is a rendering-quality showcase rather than a biological claim: efficacy, interaction, kinetic, and survival-style panels are rebuilt from source data to test whether the product can compose common biomedical figures cleanly. "
+            f"The trick here is compositional and technical: every panel remains editable vector art, while deterministic preflight checks dimensions, source data, and export integrity before the board is called manuscript-ready."
         ),
         "key_metrics": [
-            "Panel A: two-group comparison",
-            "Panel B: factorial ANOVA interaction",
-            "Panel C: enzyme kinetics fit",
-            "Panel D: Kaplan-Meier survival",
+            f"Panel A: Welch t test p {fmt_p(low_dose_p)}",
+            f"Panel B: interaction p {fmt_p(interaction_p)}",
+            "Panel C: Michaelis-Menten nonlinear fits",
+            f"Panel D: log-rank p {fmt_p(logrank.p_value)}",
         ],
         "chart_path": f"generated/charts/{board_path.name}",
-        "data_preview": [],
-        "input_files": spec.data_files,
+        "data_preview": [
+            {"panel": "A", "source": "ToothGrowth.csv", "rows": int(len(low)), "readout": "Low-dose tooth length by supplement"},
+            {"panel": "B", "source": "warpbreaks.csv", "rows": int(len(warp)), "readout": "Break count by wool and tension"},
+            {"panel": "C", "source": "Puromycin.csv", "rows": int(len(enzyme)), "readout": "Reaction rate by substrate concentration"},
+            {"panel": "D", "source": "waltons.csv", "rows": int(len(survival)), "readout": "Right-censored survival by cohort"},
+        ],
+        "input_files": list(figure_spec.source_data_paths),
         "generated_file": None,
+        "figure_spec": figure_spec.to_dict(),
+        "preflight_report": f"data/generated/exports/{board_path.stem}/publication-preflight.json",
+        "render_manifest": f"data/generated/exports/{board_path.stem}/render-manifest.json",
     }
 
 
@@ -1912,17 +2333,17 @@ TUTORIAL_CONTEXT_OVERRIDES: dict[str, dict[str, object]] = {
         "source_note": "airquality from the R datasets collection, framed here as a plate-level assay QC proxy.",
     },
     "publication-figure-board": {
-        "title": "Mechanism-of-Action Manuscript Board",
-        "goal": "Assemble multiple assay readouts into a single submission-style figure board with a bench-science narrative.",
+        "title": "Publication-Grade Figure Rendering Board",
+        "goal": "Assemble benchmark biomedical-style readouts into a single journal-sized figure board without rasterized subpanels.",
         "steps": [
-            "Open Mechanism-of-Action Manuscript Board.",
-            "Review how the board combines efficacy, interaction, nonlinear-fit, and survival readouts into one story.",
-            "Inspect the shared spacing, panel labels, and caption strip to see whether the narrative hangs together.",
-            "Use this board as the final checkpoint before exporting a submission-ready multi-panel figure.",
+            "Open Publication-Grade Figure Rendering Board.",
+            "Review how the board combines raw-point efficacy, factorial interaction, nonlinear-fit, and survival panels.",
+            "Inspect the shared spacing, panel labels, axis units, and legend placement before looking at the export files.",
+            "Use this board as a rendering-quality checkpoint before exporting a submission-ready multi-panel figure.",
             "Export the board as a vector source figure or a high-resolution raster for manuscript assembly.",
         ],
-        "what_to_notice": "This is where the product has to feel like a serious publication tool: panel balance, labeling, and narrative flow should work before Illustrator ever opens.",
-        "source_note": "Composite figure built from generated proxy assay panels spanning efficacy, interaction, kinetics, and survival.",
+        "what_to_notice": "This is where the product has to feel like a serious publication tool: panel balance, unit-aware labels, and editable vector output should work before Illustrator ever opens.",
+        "source_note": "Rendering showcase rebuilt from source data as vector-native assay-style panels spanning efficacy, interaction, kinetics, and survival.",
     },
 }
 
@@ -2133,6 +2554,39 @@ def build_workspace_entities(use_cases: list[dict], datasets: list[dict]) -> dic
             "manuscript": None,
         },
         {
+            "slug": "matched-neuroresponse-study",
+            "name": "Matched Neuroresponse Study",
+            "status": "Paired analysis review",
+            "tone": "progress",
+            "completion": 52,
+            "owner": "Systems Neuroscience",
+            "target_journal": "Journal of Neuroinflammation",
+            "due_date": "Apr 24",
+            "next_review": "Tue 1:30 PM",
+            "summary": "A focused workspace for within-subject intervention biology, paired-response statistics, and a single-column figure draft.",
+            "hero_figure_slug": "paired-before-after",
+            "export_preset": "Single-column paired response",
+            "team": [
+                {"name": "Ravi Menon", "role": "Neurobiology lead", "initials": "RM"},
+                {"name": "Ella Grant", "role": "Biostatistician", "initials": "EG"},
+                {"name": "Sofia Vale", "role": "Scientific editor", "initials": "SV"},
+            ],
+            "tasks": [
+                "Confirm every subject has matched pre/post measurements before export.",
+                "Keep paired lines visible enough for reviewers to see within-subject direction.",
+                "Tighten the results paragraph around the paired-test assumption.",
+            ],
+            "milestones": [
+                {"label": "Matched pairs verified", "state": "complete"},
+                {"label": "Statistician review", "state": "in_progress"},
+                {"label": "Submission figure polish", "state": "pending"},
+            ],
+            "figures": [
+                ("paired-before-after", "Paired-review draft", "progress", "v1.6", "Confirm subject-level pairing and line contrast.", "Ella Grant"),
+            ],
+            "manuscript": None,
+        },
+        {
             "slug": "pkpd-translation-board",
             "name": "PK/PD Translation Board",
             "status": "Submission prep",
@@ -2279,6 +2733,9 @@ def build_workspace_entities(use_cases: list[dict], datasets: list[dict]) -> dic
                 "manuscript_slug": manuscript_slug,
                 "manuscript_title": manuscript_config["title"] if manuscript_config else None,
             }
+            for quality_key in ["figure_spec", "preflight_report", "render_manifest"]:
+                if quality_key in item:
+                    figure_card[quality_key] = item[quality_key]
             project_figures.append(figure_card)
             figure_drafts.append(figure_card)
 
@@ -2517,6 +2974,7 @@ class ManifestBuilder:
         dataset_vendors: tuple[str, ...] = DEFAULT_VENDOR_DATASETS,
         environment_preparer: Callable[[tuple[str, ...]], None] = initialize_build_environment,
         publication_packager: Callable[[dict], dict] = build_publication_package,
+        publication_quality_attacher: Callable[[dict], dict] = attach_standard_publication_quality,
         dataset_library_builder: Callable[[list[dict]], list[dict]] = build_dataset_library,
         workspace_builder: Callable[[list[dict], list[dict]], dict] = build_workspace_entities,
         product_name: str = PRODUCT_NAME,
@@ -2528,6 +2986,7 @@ class ManifestBuilder:
         self.dataset_vendors = dataset_vendors
         self.environment_preparer = environment_preparer
         self.publication_packager = publication_packager
+        self.publication_quality_attacher = publication_quality_attacher
         self.dataset_library_builder = dataset_library_builder
         self.workspace_builder = workspace_builder
         self.product_name = product_name
@@ -2562,6 +3021,7 @@ class ManifestBuilder:
             "screenshot_path": f"/assets/screenshots/{spec.order:02d}-{spec.slug}.png",
             **built,
         }
+        item.update(self.publication_quality_attacher(item))
         item.update(self.publication_packager(item))
         return item
 

@@ -705,35 +705,35 @@ This tutorial is intentionally hand-held. Every lesson uses a real public datase
 
 **Figure asset:** `app/static/generated/charts/19-outlier-qc-review.png`
 
-### 20. Mechanism-of-Action Manuscript Board
+### 20. Publication-Grade Figure Rendering Board
 
-**Goal:** Assemble multiple assay readouts into a single submission-style figure board with a bench-science narrative.
+**Goal:** Assemble benchmark biomedical-style readouts into a single journal-sized figure board without rasterized subpanels.
 
 **Analysis:** Four-panel figure composition
 
-**Data files:** data/generated/two-group-supplement-comparison.csv, data/generated/factorial-experiment.csv, data/generated/enzyme-kinetics.csv, data/generated/survival-analysis.csv
+**Data files:** data/raw/ToothGrowth.csv, data/raw/warpbreaks.csv, data/raw/Puromycin.csv, data/raw/waltons.csv
 
-**Source:** Composite figure built from generated proxy assay panels spanning efficacy, interaction, kinetics, and survival.
+**Source:** Rendering showcase rebuilt from source data as vector-native assay-style panels spanning efficacy, interaction, kinetics, and survival.
 
-**What to notice:** This is where the product has to feel like a serious publication tool: panel balance, labeling, and narrative flow should work before Illustrator ever opens.
+**What to notice:** This is where the product has to feel like a serious publication tool: panel balance, unit-aware labels, and editable vector output should work before Illustrator ever opens.
 
 ![Screenshot](/assets/screenshots/20-publication-figure-board.png)
 
 **Step-by-step**
 
-1. Open Mechanism-of-Action Manuscript Board.
-2. Review how the board combines efficacy, interaction, nonlinear-fit, and survival readouts into one story.
-3. Inspect the shared spacing, panel labels, and caption strip to see whether the narrative hangs together.
-4. Use this board as the final checkpoint before exporting a submission-ready multi-panel figure.
+1. Open Publication-Grade Figure Rendering Board.
+2. Review how the board combines raw-point efficacy, factorial interaction, nonlinear-fit, and survival panels.
+3. Inspect the shared spacing, panel labels, axis units, and legend placement before looking at the export files.
+4. Use this board as a rendering-quality checkpoint before exporting a submission-ready multi-panel figure.
 5. Export the board as a vector source figure or a high-resolution raster for manuscript assembly.
 
-**Result summary:** The final board reads like a mechanism-of-action figure rather than a pile of unrelated plots: efficacy, interaction, kinetic, and survival evidence all support the same biological story. The trick here is compositional rather than inferential, using panel hierarchy, typography, and cross-panel alignment so reviewers can connect multiple analyses in one pass.
+**Result summary:** The final board is a rendering-quality showcase rather than a biological claim: efficacy, interaction, kinetic, and survival-style panels are rebuilt from source data to test whether the product can compose common biomedical figures cleanly. The trick here is compositional and technical: every panel remains editable vector art, while deterministic preflight checks dimensions, source data, and export integrity before the board is called manuscript-ready.
 
 **Key metrics**
 
-- Panel A: two-group comparison
-- Panel B: factorial ANOVA interaction
-- Panel C: enzyme kinetics fit
+- Panel A: Welch t test p 0.006
+- Panel B: interaction p 0.021
+- Panel C: Michaelis-Menten nonlinear fits
 
 **Publication exports:** `SVG`, `PDF`, `PNG`, `TIFF`
 

@@ -35,6 +35,12 @@ DOC_PAGE_CONFIG: dict[str, DocDescriptor] = {
         description="How authors move from final figure to manuscript and submission bundle.",
         path=ROOT / "docs" / "PUBLICATION_WORKFLOW.md",
     ),
+    "figure-engine": DocDescriptor(
+        slug="figure-engine",
+        title="Figure Engine",
+        description="FigureSpec, journal presets, vector-native exports, and deterministic preflight.",
+        path=ROOT / "docs" / "FIGURE_ENGINE.md",
+    ),
     "architecture": DocDescriptor(
         slug="architecture",
         title="Architecture",
@@ -303,6 +309,168 @@ class ContentService:
         self.workspace_service.ensure_seeded(manifest.workspace)
         return manifest
 
+    def _read_json_artifact(self, relative_path: str | None) -> dict[str, Any] | None:
+        if not relative_path:
+            return None
+        path = (ROOT / relative_path).resolve()
+        generated_root = (ROOT / "data" / "generated").resolve()
+        if generated_root not in path.parents and path != generated_root:
+            return None
+        if not path.exists():
+            return None
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return None
+
+    def _quality_paths_from_record(self, record: dict[str, Any]) -> tuple[str | None, str | None]:
+        preflight_path = record.get("preflight_report")
+        render_manifest_path = record.get("render_manifest")
+        if not render_manifest_path and preflight_path:
+            render_manifest_path = str(Path(preflight_path).with_name("render-manifest.json"))
+        return preflight_path, render_manifest_path
+
+    def _publication_quality(self, record: dict[str, Any]) -> dict[str, Any] | None:
+        preflight_path, render_manifest_path = self._quality_paths_from_record(record)
+        preflight = self._read_json_artifact(preflight_path)
+        render_manifest = self._read_json_artifact(render_manifest_path)
+        if not preflight and not render_manifest:
+            return None
+
+        preset = (render_manifest or {}).get("preset", {})
+        figure_spec = (render_manifest or {}).get("figure_spec") or record.get("figure_spec") or {}
+        panels = figure_spec.get("panels", [])
+        source_paths = figure_spec.get("source_data_paths", [])
+        findings = (preflight or {}).get("findings", [])
+        passed_checks = (preflight or {}).get("passed_checks", [])
+        verdict = (preflight or {}).get("verdict", "not available")
+        score = (preflight or {}).get("score")
+        export_formats = preset.get("export_formats") or figure_spec.get("export_formats") or []
+
+        return {
+            "score": score,
+            "verdict": verdict,
+            "verdict_label": str(verdict).replace("_", " ").title(),
+            "tone": "success" if verdict == "pass" else "warning",
+            "findings": findings,
+            "passed_checks": passed_checks,
+            "passed_count": len(passed_checks),
+            "preset": preset,
+            "preset_label": preset.get("label", "Publication preset"),
+            "dimensions": (
+                f"{preset.get('width_in')} x {preset.get('height_in')} in"
+                if preset.get("width_in") and preset.get("height_in")
+                else None
+            ),
+            "dpi": preset.get("raster_dpi") or preset.get("dpi"),
+            "export_formats": export_formats,
+            "panel_count": len(panels),
+            "source_count": len(source_paths),
+            "renderer_contract": (render_manifest or {}).get("renderer_contract"),
+            "preflight_path": preflight_path,
+            "render_manifest_path": render_manifest_path,
+        }
+
+    def _attach_publication_quality(self, record: dict[str, Any]) -> dict[str, Any]:
+        enriched = dict(record)
+        quality = self._publication_quality(enriched)
+        if quality:
+            enriched["publication_quality"] = quality
+        return enriched
+
+    def _merge_manifest_quality(self, runtime_record: dict[str, Any], manifest_record: dict[str, Any] | None) -> dict[str, Any]:
+        merged = dict(runtime_record)
+        if manifest_record:
+            for key in ["figure_spec", "preflight_report", "render_manifest"]:
+                if key in manifest_record:
+                    merged[key] = manifest_record[key]
+        return self._attach_publication_quality(merged)
+
+    def _enrich_figure_record(self, figure: dict[str, Any], manifest: ManifestSnapshot) -> dict[str, Any]:
+        slug = figure.get("slug")
+        manifest_record = manifest.get_use_case(slug) if slug else None
+        return self._merge_manifest_quality(figure, manifest_record)
+
+    def _enrich_figure_list(self, figures: list[dict[str, Any]], manifest: ManifestSnapshot) -> list[dict[str, Any]]:
+        return [self._enrich_figure_record(figure, manifest) for figure in figures]
+
+    def _publication_quality_summary(self, figures: list[dict[str, Any]]) -> dict[str, Any] | None:
+        if not figures:
+            return None
+
+        quality_records = [
+            figure["publication_quality"]
+            for figure in figures
+            if isinstance(figure.get("publication_quality"), dict)
+        ]
+        ready_count = sum(1 for quality in quality_records if quality.get("verdict") == "pass")
+        blocked_count = sum(1 for quality in quality_records if quality.get("verdict") not in {None, "pass"})
+        pending_count = max(len(figures) - len(quality_records), 0)
+        scores = [
+            quality["score"]
+            for quality in quality_records
+            if isinstance(quality.get("score"), int | float)
+        ]
+        best_score = max(scores) if scores else None
+        if ready_count == len(figures) and not blocked_count and not pending_count:
+            tone = "success"
+        elif blocked_count:
+            tone = "warning"
+        elif pending_count:
+            tone = "progress"
+        else:
+            tone = "neutral"
+        pending_phrase = (
+            f"{pending_count} figures still need journal preflight"
+            if pending_count
+            else "All linked figures have deterministic journal preflight records"
+        )
+
+        return {
+            "total": len(figures),
+            "ready": ready_count,
+            "blocked": blocked_count,
+            "pending": pending_count,
+            "best_score": best_score,
+            "tone": tone,
+            "label": f"{ready_count}/{len(figures)} passed preflight",
+            "detail": pending_phrase,
+        }
+
+    def _enrich_project_record(self, project: dict[str, Any], manifest: ManifestSnapshot) -> dict[str, Any]:
+        enriched = dict(project)
+        figures = self._enrich_figure_list(enriched.get("figures", []), manifest)
+        enriched["figures"] = figures
+        summary = self._publication_quality_summary(figures)
+        if summary:
+            enriched["publication_quality_summary"] = summary
+        return enriched
+
+    def _enrich_manuscript_record(self, manuscript: dict[str, Any], manifest: ManifestSnapshot) -> dict[str, Any]:
+        enriched = dict(manuscript)
+        figures = self._enrich_figure_list(enriched.get("figures", []), manifest)
+        enriched["figures"] = figures
+        summary = self._publication_quality_summary(figures)
+        if summary:
+            enriched["publication_quality_summary"] = summary
+        return enriched
+
+    def _enrich_workspace(self, workspace: dict[str, Any], manifest: ManifestSnapshot) -> dict[str, Any]:
+        enriched = dict(workspace)
+        enriched["figure_drafts"] = self._enrich_figure_list(enriched.get("figure_drafts", []), manifest)
+        enriched["projects"] = [
+            self._enrich_project_record(project, manifest)
+            for project in enriched.get("projects", [])
+        ]
+        enriched["manuscripts"] = [
+            self._enrich_manuscript_record(manuscript, manifest)
+            for manuscript in enriched.get("manuscripts", [])
+        ]
+        summary = self._publication_quality_summary(enriched["figure_drafts"])
+        if summary:
+            enriched["publication_quality_summary"] = summary
+        return enriched
+
     def ensure_runtime_seeded(self) -> None:
         self._ensure_workspace_seeded()
 
@@ -355,15 +523,19 @@ class ContentService:
         )
 
     def workspace_page(self) -> WorkspacePageContext:
-        self._ensure_workspace_seeded()
-        return WorkspacePageContext(workspace=self.workspace_service.workspace_snapshot())
+        manifest = self._ensure_workspace_seeded()
+        workspace = self._enrich_workspace(self.workspace_service.workspace_snapshot(), manifest)
+        return WorkspacePageContext(workspace=workspace)
 
     def project_page(self, slug: str) -> ProjectPageContext | None:
-        self._ensure_workspace_seeded()
+        manifest = self._ensure_workspace_seeded()
         project = self.workspace_service.get_project(slug)
         if not project:
             return None
+        project = self._enrich_project_record(project, manifest)
         manuscript = self.workspace_service.get_manuscript(project["manuscript_slug"]) if project["manuscript_slug"] else None
+        if manuscript:
+            manuscript = self._enrich_manuscript_record(manuscript, manifest)
         return ProjectPageContext(project=project, manuscript=manuscript)
 
     def dataset_page(self, slug: str) -> DatasetPageContext | None:
@@ -374,20 +546,23 @@ class ContentService:
         return DatasetPageContext(dataset=dataset)
 
     def manuscript_page(self, slug: str) -> ManuscriptPageContext | None:
-        self._ensure_workspace_seeded()
+        manifest = self._ensure_workspace_seeded()
         manuscript = self.workspace_service.get_manuscript(slug)
         if not manuscript:
             return None
+        manuscript = self._enrich_manuscript_record(manuscript, manifest)
         project = self.workspace_service.get_project(manuscript["project_slug"])
         if not project:
             return None
+        project = self._enrich_project_record(project, manifest)
         return ManuscriptPageContext(manuscript=manuscript, project=project)
 
     def figure_page(self, slug: str) -> FigurePageContext | None:
-        self._ensure_workspace_seeded()
+        manifest = self._ensure_workspace_seeded()
         figure = self.workspace_service.get_figure(slug)
         if not figure:
             return None
+        figure = self._merge_manifest_quality(figure, manifest.get_use_case(slug))
         project = self.workspace_service.get_project(figure["project_slug"])
         if not project:
             return None
@@ -411,5 +586,6 @@ class ContentService:
         item = manifest.get_use_case(slug)
         if not item:
             return None
+        item = self._attach_publication_quality(item)
         previous_item, next_item = manifest.adjacent_use_cases(slug)
         return UseCasePageContext(item=item, previous_item=previous_item, next_item=next_item)

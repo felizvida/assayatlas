@@ -42,6 +42,8 @@ class AppRoutesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Project command center", response.data)
         self.assertIn(b"Active workspaces, not tutorial cards", response.data)
+        self.assertIn(b"Publication QA", response.data)
+        self.assertIn(b"20/20 passed preflight", response.data)
         self.assertIn(b"Queue New Export", response.data)
         self.assertIn(b"Create Project Workspace", response.data)
 
@@ -54,6 +56,7 @@ class AppRoutesTest(unittest.TestCase):
         response = self.client.get("/docs")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Readable docs inside the product", response.data)
+        self.assertIn(b"Figure Engine", response.data)
         self.assertEqual(response.content_type.split(";")[0], "text/html")
 
     def test_doc_assets_render(self) -> None:
@@ -95,6 +98,8 @@ class AppRoutesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Nutrient Response Atlas", response.data)
         self.assertIn(b"Figure Workbench", response.data)
+        self.assertIn(b"Publication QA", response.data)
+        self.assertIn(b"4/4 passed preflight", response.data)
         self.assertIn(b"Project Editor", response.data)
 
     def test_dataset_route_renders(self) -> None:
@@ -109,12 +114,17 @@ class AppRoutesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Dietary Supplementation Reshapes Growth Response Dynamics", response.data)
         self.assertIn(b"Section checklist", response.data)
+        self.assertIn(b"Publication QA", response.data)
+        self.assertIn(b"4/4 passed preflight", response.data)
         self.assertIn(b"Packet Editor", response.data)
 
     def test_figure_route_renders(self) -> None:
         response = self.client.get("/figures/publication-figure-board")
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Mechanism-of-Action Manuscript Board", response.data)
+        self.assertIn(b"Publication-Grade Figure Rendering Board", response.data)
+        self.assertIn(b"Publication Readiness", response.data)
+        self.assertIn(b"Nature-style two column", response.data)
+        self.assertIn(b"Render manifest", response.data)
         self.assertIn(b"Open Tutorial Recipe", response.data)
         self.assertIn(b"Figure Review Copilot", response.data)
         self.assertIn(b"Workspace Editor", response.data)

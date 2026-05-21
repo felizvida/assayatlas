@@ -5,7 +5,7 @@
 
 AssayAtlas is a production-oriented SaaS-style GraphPad Prism alternative built around one promise: publication-grade figures should be the default output, not the last mile.
 
-Current release notes are in [docs/releases/v0.1.2.md](docs/releases/v0.1.2.md).
+Current release notes are in [docs/releases/v0.1.3.md](docs/releases/v0.1.3.md).
 
 This repository ships a runnable product shell with:
 
@@ -16,6 +16,7 @@ This repository ships a runnable product shell with:
 - a workspace export queue manager that can create and update delivery jobs in place,
 - a project-creation workflow in `/workspace` that opens a new persisted study shell immediately,
 - an optional OpenAI-powered Figure Review Copilot for publication polish and manuscript-readiness checks,
+- a FigureSpec-based figure engine foundation with journal presets and deterministic export preflight,
 - generated analysis artifacts and polished chart assets,
 - a hand-held training tutorial with step-by-step instructions,
 - and a Flask web app with a landing page, workspace, docs center, tutorial, and manuscript export flow.
@@ -25,6 +26,7 @@ This repository ships a runnable product shell with:
 - Workspace entities: active projects, figure drafts, manuscript packets, dataset library pages, export queue, and activity feed.
 - Guided analyses: t tests, ANOVA, paired studies, regression, nonlinear fitting, survival, Cox modeling, logistic regression, contingency analysis, PCA, and QC review.
 - Figure-first workflows: raw-point plots, violin plots, Kaplan-Meier curves, kinetic fits, PK profiles, correlation heatmaps, and a four-panel publication board.
+- Publication exports: editable SVG/PDF, high-resolution PNG/TIFF, source-data bundles, render manifests, and deterministic preflight reports for all 20 tutorial/workspace figures.
 - Training assets: a real-data tutorial and a use-case catalog generated from the same manifest that drives the app.
 
 ## Quick start
@@ -72,6 +74,7 @@ Runtime API routes:
 - Training tutorial: `docs/tutorial/REAL_DATA_TRAINING_TUTORIAL.md`
 - Use-case catalog: `docs/tutorial/USE_CASE_CATALOG.md`
 - Publication workflow: `docs/PUBLICATION_WORKFLOW.md`
+- Figure engine: `docs/FIGURE_ENGINE.md`
 - Architecture: `docs/ARCHITECTURE.md`
 - Deployment: `docs/DEPLOYMENT.md`
 - Modernization plan: `docs/MODERNIZATION_PLAN.md`
@@ -127,5 +130,7 @@ GraphPad Prism users love polished figures, approachable analysis flows, and qui
 - Runtime entities now pass through typed record models before they are stored or rehydrated, which keeps repository changes more isolated from route and template code.
 - Runtime write payloads now flow through `app/runtime_validation.py`, so route-layer allowlists and persistence-layer normalization stay in sync.
 - Relational schema drafts live in `app/relational_schema.py` to guide the migration away from opaque JSON payload tables.
+- Figure specifications, journal presets, render manifests, and deterministic publication preflight live in `app/figure_engine.py` and `app/publication_preflight.py`.
+- All 20 generated figures now carry a `FigureSpec`, render manifest, and passing publication preflight report; the flagship publication board adds a richer multi-panel contract on top of the same system.
 - Standard browser requests to `/favicon.ico` are now served directly to avoid stray 404s during demos and review sessions.
 - The README screenshot is produced after the app is running and the tutorial pages are captured locally.

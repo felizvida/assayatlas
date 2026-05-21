@@ -1,0 +1,20 @@
+{
+  "score": 100,
+  "verdict": "pass",
+  "findings": [],
+  "passed_checks": [
+    "export.pdf.nonempty",
+    "export.png.dimensions_match_preset",
+    "export.png.nonempty",
+    "export.svg.dimensions_match_preset",
+    "export.svg.nonempty",
+    "export.svg.vector_native",
+    "export.tiff.dimensions_match_preset",
+    "export.tiff.nonempty",
+    "figure.panel_labels.unique",
+    "figure.panels.present",
+    "preset.font_size.readable",
+    "preset.marker_size.visible",
+    "source_data.present"
+  ]
+}

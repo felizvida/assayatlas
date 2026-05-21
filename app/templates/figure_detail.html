@@ -96,6 +96,69 @@
       </div>
     </article>
 
+    {% if figure.publication_quality %}
+      {% set quality = figure.publication_quality %}
+      <article class="detail-card readiness-card">
+        <div class="card-heading">
+          <div>
+            <p class="eyebrow">Deterministic preflight</p>
+            <h2>Publication Readiness</h2>
+            <span class="muted">{{ quality.preset_label }}</span>
+          </div>
+          <span class="status-pill status-{{ quality.tone }}">{{ quality.verdict_label }}</span>
+        </div>
+        <div class="readiness-score-row">
+          <div class="readiness-score">
+            <strong>{{ quality.score if quality.score is not none else "—" }}</strong>
+            <span>score</span>
+          </div>
+          <div>
+            <p>Preflight checks the export package before AI review: vector-native SVG, exact journal dimensions, raster readability, source data, panel metadata, and statistical traceability.</p>
+          </div>
+        </div>
+        <div class="quality-fact-grid">
+          <div>
+            <span>Canvas</span>
+            <strong>{{ quality.dimensions or "Preset locked" }}</strong>
+          </div>
+          <div>
+            <span>Raster DPI</span>
+            <strong>{{ quality.dpi or "Preset" }}</strong>
+          </div>
+          <div>
+            <span>Panels</span>
+            <strong>{{ quality.panel_count }}</strong>
+          </div>
+          <div>
+            <span>Source tables</span>
+            <strong>{{ quality.source_count }}</strong>
+          </div>
+        </div>
+        {% if quality.findings %}
+          <ul class="metric-list compact">
+            {% for finding in quality.findings[:4] %}
+              <li>{{ finding.severity|capitalize }}: {{ finding.message }}</li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="readiness-pass-note">No deterministic blockers. The packet passes {{ quality.passed_count }} preflight checks.</p>
+        {% endif %}
+        <div class="quality-chip-row">
+          {% for format in quality.export_formats %}
+            <span>{{ format|upper }}</span>
+          {% endfor %}
+        </div>
+        <div class="export-grid export-grid-wide">
+          {% if quality.preflight_path %}
+            <a class="text-link" href="{{ url_for('download', relative_path=quality.preflight_path) }}">Preflight JSON</a>
+          {% endif %}
+          {% if quality.render_manifest_path %}
+            <a class="text-link" href="{{ url_for('download', relative_path=quality.render_manifest_path) }}">Render manifest</a>
+          {% endif %}
+        </div>
+      </article>
+    {% endif %}
+
     <article class="detail-card ai-review-card" data-ai-review-card>
       <div class="card-heading">
         <div>

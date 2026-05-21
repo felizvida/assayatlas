@@ -1,0 +1,263 @@
+{
+  "renderer": "matplotlib",
+  "renderer_contract": "assayatlas.figure_spec.v1",
+  "preset": {
+    "key": "nature_two_column",
+    "label": "Nature-style two column",
+    "description": "Two-column manuscript figure for multi-panel assay boards.",
+    "width_in": 7.2,
+    "height_in": 6.8,
+    "dpi": 600,
+    "raster_dpi": 600,
+    "font_family": "DejaVu Sans",
+    "base_font_size": 8.0,
+    "title_font_size": 8.8,
+    "axis_label_font_size": 7.8,
+    "tick_font_size": 7.0,
+    "panel_label_font_size": 10.5,
+    "line_width": 1.15,
+    "axis_line_width": 0.82,
+    "marker_size": 30,
+    "margin_in": 0.07,
+    "export_formats": [
+      "svg",
+      "pdf",
+      "png",
+      "tiff"
+    ],
+    "color_policy": "Colorblind-aware with direct labels or legends."
+  },
+  "figure_spec": {
+    "slug": "publication-figure-board",
+    "title": "Publication figure rendering board",
+    "preset_key": "nature_two_column",
+    "preset": {
+      "key": "nature_two_column",
+      "label": "Nature-style two column",
+      "description": "Two-column manuscript figure for multi-panel assay boards.",
+      "width_in": 7.2,
+      "height_in": 6.8,
+      "dpi": 600,
+      "raster_dpi": 600,
+      "font_family": "DejaVu Sans",
+      "base_font_size": 8.0,
+      "title_font_size": 8.8,
+      "axis_label_font_size": 7.8,
+      "tick_font_size": 7.0,
+      "panel_label_font_size": 10.5,
+      "line_width": 1.15,
+      "axis_line_width": 0.82,
+      "marker_size": 30,
+      "margin_in": 0.07,
+      "export_formats": [
+        "svg",
+        "pdf",
+        "png",
+        "tiff"
+      ],
+      "color_policy": "Colorblind-aware with direct labels or legends."
+    },
+    "manuscript_role": "primary figure",
+    "scientific_question": "Can AssayAtlas assemble common biomedical figure types into one editable, journal-sized board without rasterized panels?",
+    "panels": [
+      {
+        "key": "efficacy",
+        "label": "A",
+        "title": "Low-dose efficacy",
+        "plot_type": "raw-point summary",
+        "x_label": "Supplement",
+        "y_label": "Tooth length (arb. units)",
+        "data_layers": [
+          {
+            "key": "toothgrowth_low_dose",
+            "label": "Low-dose animals",
+            "source": "ToothGrowth.csv",
+            "x": "supp",
+            "y": "len",
+            "group": "supp",
+            "units": {
+              "dose": "mg/day"
+            },
+            "n": 20,
+            "replicate_type": "biological",
+            "role": "raw data"
+          }
+        ],
+        "statistical_layers": [
+          {
+            "method": "Welch t test",
+            "comparisons": [
+              "OJ versus VC at 0.5 mg/day"
+            ],
+            "alpha": 0.05,
+            "correction": null,
+            "effect_size": "mean difference",
+            "p_value": "0.006",
+            "assumptions": [
+              "independent biological replicates",
+              "unequal variances allowed"
+            ]
+          }
+        ],
+        "annotations": [],
+        "legend": null,
+        "source_data_paths": [
+          "data/raw/ToothGrowth.csv"
+        ]
+      },
+      {
+        "key": "interaction",
+        "label": "B",
+        "title": "Matrix interaction",
+        "plot_type": "two-way interaction plot",
+        "x_label": "Tension",
+        "y_label": "Break count",
+        "data_layers": [
+          {
+            "key": "warpbreaks_factorial",
+            "label": "Material by tension means",
+            "source": "warpbreaks.csv",
+            "x": "tension",
+            "y": "breaks",
+            "group": "wool",
+            "units": {},
+            "n": 54,
+            "replicate_type": "biological",
+            "role": "raw data"
+          }
+        ],
+        "statistical_layers": [
+          {
+            "method": "Two-way ANOVA",
+            "comparisons": [
+              "wool main effect",
+              "tension main effect",
+              "wool:tension interaction"
+            ],
+            "alpha": 0.05,
+            "correction": null,
+            "effect_size": null,
+            "p_value": "0.021",
+            "assumptions": [
+              "factorial design",
+              "independent replicate measurements"
+            ]
+          }
+        ],
+        "annotations": [],
+        "legend": null,
+        "source_data_paths": [
+          "data/raw/warpbreaks.csv"
+        ]
+      },
+      {
+        "key": "kinetics",
+        "label": "C",
+        "title": "Enzyme kinetics",
+        "plot_type": "Michaelis-Menten fit",
+        "x_label": "Substrate concentration (reported units)",
+        "y_label": "Reaction rate (reported units)",
+        "data_layers": [
+          {
+            "key": "puromycin_states",
+            "label": "Treated and untreated enzyme reactions",
+            "source": "Puromycin.csv",
+            "x": "conc",
+            "y": "rate",
+            "group": "state",
+            "units": {},
+            "n": 23,
+            "replicate_type": "biological",
+            "role": "raw data"
+          }
+        ],
+        "statistical_layers": [
+          {
+            "method": "Nonlinear Michaelis-Menten fit",
+            "comparisons": [
+              "treated curve",
+              "untreated curve"
+            ],
+            "alpha": 0.05,
+            "correction": null,
+            "effect_size": "Vmax and Km",
+            "p_value": null,
+            "assumptions": [
+              "saturating enzyme kinetics"
+            ]
+          }
+        ],
+        "annotations": [],
+        "legend": null,
+        "source_data_paths": [
+          "data/raw/Puromycin.csv"
+        ]
+      },
+      {
+        "key": "survival",
+        "label": "D",
+        "title": "Durability readout",
+        "plot_type": "Kaplan-Meier survival",
+        "x_label": "Time (days)",
+        "y_label": "Survival probability",
+        "data_layers": [
+          {
+            "key": "waltons_survival",
+            "label": "Treatment cohorts",
+            "source": "waltons.csv",
+            "x": "T",
+            "y": "survival",
+            "group": "group",
+            "units": {},
+            "n": 163,
+            "replicate_type": "biological",
+            "role": "raw data"
+          }
+        ],
+        "statistical_layers": [
+          {
+            "method": "Log-rank test",
+            "comparisons": [
+              "control versus miR-137"
+            ],
+            "alpha": 0.05,
+            "correction": null,
+            "effect_size": null,
+            "p_value": "< 0.001",
+            "assumptions": [
+              "right-censored time-to-event observations"
+            ]
+          }
+        ],
+        "annotations": [],
+        "legend": null,
+        "source_data_paths": [
+          "data/raw/waltons.csv"
+        ]
+      }
+    ],
+    "source_data_paths": [
+      "data/raw/ToothGrowth.csv",
+      "data/raw/warpbreaks.csv",
+      "data/raw/Puromycin.csv",
+      "data/raw/waltons.csv"
+    ],
+    "export_formats": [
+      "svg",
+      "pdf",
+      "png",
+      "tiff"
+    ],
+    "rendering_notes": [
+      "Board is rebuilt from source data with vector plotting primitives.",
+      "No PNG or screenshot panels are embedded in SVG/PDF exports."
+    ]
+  },
+  "assets": {
+    "svg": "data/generated/exports/20-publication-figure-board/20-publication-figure-board.svg",
+    "pdf": "data/generated/exports/20-publication-figure-board/20-publication-figure-board.pdf",
+    "png": "data/generated/exports/20-publication-figure-board/20-publication-figure-board.png",
+    "tiff": "data/generated/exports/20-publication-figure-board/20-publication-figure-board.tiff"
+  },
+  "vector_text_policy": "SVG text remains editable; PDF embeds TrueType-compatible text."
+}
